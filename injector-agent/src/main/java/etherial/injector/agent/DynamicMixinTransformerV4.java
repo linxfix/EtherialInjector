@@ -1,0 +1,68 @@
+package etherial.injector.agent;
+
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.IllegalClassFormatException;
+import java.lang.instrument.Instrumentation;
+import java.lang.instrument.UnmodifiableClassException;
+import java.security.ProtectionDomain;
+import java.util.*;
+
+/** Re-runs Sponge Mixin against retransformation bytes for selected loaded targets. */
+final class DynamicMixinTransformerV4 implements ClassFileTransformer {
+    private final ClassLoader gameLoader;
+    private final Set<String> targets;
+    private volatile int applied;
+
+    DynamicMixinTransformerV4(ClassLoader gameLoader, Set<String> targets) {
+        this.gameLoader = gameLoader;
+        this.targets = Set.copyOf(targets);
+    }
+
+    int appliedCount() { return applied; }
+
+    @Override public byte[] transform(ClassLoader loader, String internalName, Class<?> type, ProtectionDomain domain, byte[] bytes) throws IllegalClassFormatException {
+        if (loader != gameLoader || internalName == null) return null;
+        String name = internalName.replace('/', '.');
+        if (!targets.contains(name)) return null;
+        try {
+            Class<?> environmentClass = Class.forName("org.spongepowered.asm.mixin.MixinEnvironment", true, gameLoader);
+            Object environment = environmentClass.getMethod("getCurrentEnvironment").invoke(null);
+            Object transformer = environmentClass.getMethod("getActiveTransformer").invoke(environment);
+            if (transformer == null) throw new IllegalStateException("Fabric Mixin has no active transformer");
+            byte[] transformed = (byte[]) transformer.getClass().getMethod("transformClass", environmentClass, String.class, byte[].class).invoke(transformer, environment, internalName, bytes);
+            if (transformed == null || Arrays.equals(transformed, bytes)) return null;
+            applied++;
+            return transformed;
+        } catch (Throwable error) {
+            throw new IllegalClassFormatException("Mixin retransformation failed for " + name + ": " + error);
+        }
+    }
+
+    static String reapply(Instrumentation instrumentation, ClassLoader loader, Set<String> targets) throws Exception {
+        DynamicMixinTransformerV4 transformer = new DynamicMixinTransformerV4(loader, targets);
+        instrumentation.addTransformer(transformer, true);
+        List<Class<?>> loadedTargets = new ArrayList<>();
+        for (Class<?> type : instrumentation.getAllLoadedClasses()) if (type.getClassLoader() == loader && targets.contains(type.getName())) loadedTargets.add(type);
+        List<String> failures = new ArrayList<>();
+        try {
+            for (Class<?> target : loadedTargets) {
+                if (!instrumentation.isModifiableClass(target)) {
+                    failures.add(target.getName() + " (JVM marks class unmodifiable)");
+                    continue;
+                }
+                try { instrumentation.retransformClasses(target); }
+                catch (UnmodifiableClassException | RuntimeException error) { failures.add(target.getName() + " (" + root(error) + ")"); }
+            }
+        } finally {
+            instrumentation.removeTransformer(transformer);
+        }
+        if (!failures.isEmpty()) throw new IllegalStateException("Some Mixins could not be applied to loaded classes: " + String.join("; ", failures));
+        int future = (int) targets.stream().filter(target -> loadedTargets.stream().noneMatch(type -> type.getName().equals(target))).count();
+        return "Mixin retransformation applied to " + transformer.appliedCount() + " loaded class(es); " + future + " target(s) are registered for their next load";
+    }
+
+    private static String root(Throwable error) { while (error.getCause() != null) error = error.getCause(); return error.getClass().getSimpleName() + ": " + error.getMessage(); }
+}
+
+
+

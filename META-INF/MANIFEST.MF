@@ -1,0 +1,7 @@
+Manifest-Version: 1.0
+Premain-Class: etherial.injector.agent.AgentEntry
+Agent-Class: etherial.injector.agent.AgentEntryV9
+Can-Retransform-Classes: true
+Can-Redefine-Classes: false
+Main-Class: etherial.injector.agent.AgentEntry
+

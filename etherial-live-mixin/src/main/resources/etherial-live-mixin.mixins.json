@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "etherial.injector.live.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["LiveHudMixin"],
+  "injectors": {"defaultRequire": 1}
+}

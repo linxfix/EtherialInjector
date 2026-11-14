@@ -1,0 +1,18 @@
+.app-background { -fx-background-color: #17191a; -fx-font-family: "Segoe UI", sans-serif; }
+.frame { -fx-background-color: #202324; -fx-border-color: #e9efeb; -fx-border-width: 2; -fx-border-radius: 18; -fx-background-radius: 18; -fx-effect: dropshadow(gaussian, rgba(0,0,0,.34), 36, .2, 0, 14); }
+.wordmark { -fx-alignment: center-left; }
+.wordmark .label:first-child { -fx-text-fill: #39d98a; -fx-font-size: 24px; }
+.wordmark .label:last-child { -fx-text-fill: #f1f5f2; -fx-font-size: 13px; -fx-font-weight: bold; -fx-letter-spacing: 2px; }
+.heading { -fx-text-fill: #f4f6f5; -fx-font-size: 28px; -fx-font-weight: 600; }
+.subheading { -fx-text-fill: #9da7a2; -fx-font-size: 13px; }
+.eyebrow { -fx-text-fill: #a8b2ad; -fx-font-size: 10px; -fx-font-weight: bold; -fx-letter-spacing: 1.5px; }
+.section { -fx-padding: 18px; -fx-background-color: #191c1d; -fx-background-radius: 12px; }
+.combo-box { -fx-background-color: #252a2a; -fx-border-color: #3b4540; -fx-border-radius: 8px; -fx-background-radius: 8px; }
+.combo-box .list-cell, .combo-box .text { -fx-text-fill: #e7eeea; }
+.icon-button, .secondary-button { -fx-background-color: #292f2d; -fx-text-fill: #c5d0ca; -fx-border-color: #3b4540; -fx-border-radius: 8px; -fx-background-radius: 8px; -fx-padding: 9px 13px; }
+.icon-button:hover, .secondary-button:hover { -fx-background-color: #343d38; }
+.inject-button { -fx-background-color: #16a35a; -fx-text-fill: #07190f; -fx-font-size: 16px; -fx-font-weight: bold; -fx-letter-spacing: 1px; -fx-background-radius: 9px; -fx-padding: 16px; -fx-cursor: hand; }
+.inject-button:hover { -fx-background-color: #21c972; }
+.inject-button:disabled { -fx-opacity: .65; }
+.status { -fx-text-fill: #45d98c; -fx-font-size: 12px; }
+.section .label:last-child { -fx-text-fill: #87918b; -fx-font-size: 11px; }
