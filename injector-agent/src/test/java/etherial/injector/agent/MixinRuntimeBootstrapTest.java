@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.Collection;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,6 +37,57 @@ class MixinRuntimeBootstrapTest {
             assertEquals(1, field(game, "com.llamalad7.mixinextras.MixinExtrasBootstrap", "calls"));
             assertEquals(1, field(game, "org.spongepowered.asm.mixin.Mixins", "calls"));
             assertEquals("test.mixins.json", field(game, "org.spongepowered.asm.mixin.Mixins", "config"));
+        }
+    }
+
+    @Test void twoInstancesShareInstallationAndRegistrationForOneGameLoader() throws Exception {
+        Path jar = modJar();
+        try (URLClassLoader game = gameLoader(jar)) {
+            var first = new MixinRuntimeBootstrap();
+            var second = new MixinRuntimeBootstrap();
+            first.install(instrumentation, game, jar);
+            second.install(instrumentation, game, jar);
+            first.registerConfig("test.mixins.json");
+            second.registerConfig("test.mixins.json");
+            assertTrue(first.isInstalled());
+            assertTrue(second.isInstalled());
+            assertEquals(1, field(game, "org.spongepowered.asm.launch.MixinBootstrap", "calls"));
+            assertEquals(1, field(game, "com.llamalad7.mixinextras.MixinExtrasBootstrap", "calls"));
+            assertEquals(1, field(game, "org.spongepowered.asm.mixin.Mixins", "calls"));
+        }
+    }
+
+    @Test void suppressedEngineFailureIsNotRecordedAsSuccessful() throws Exception {
+        Path jar = malformedModJar();
+        try (URLClassLoader game = gameLoader(jar)) {
+            var bootstrap = new MixinRuntimeBootstrap();
+            bootstrap.install(instrumentation, game, jar);
+            assertThrows(IllegalStateException.class, () -> bootstrap.registerConfig("malformed.mixins.json"));
+            assertThrows(IllegalStateException.class, () -> bootstrap.registerConfig("malformed.mixins.json"));
+            assertEquals(2, field(game, "org.spongepowered.asm.mixin.Mixins", "calls"));
+        }
+    }
+
+    @Test void realMixinArtifactSuppressesMalformedConfigButLeavesNoRegisteredState() throws Exception {
+        Path jar = malformedModJar();
+        try (URLClassLoader game = realMixinLoader(jar)) {
+            Class<?> launch = Class.forName("net.minecraft.launchwrapper.Launch", true, game);
+            var constructor = launch.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            constructor.newInstance();
+            Class<?> bootstrapType = Class.forName("org.spongepowered.asm.launch.MixinBootstrap", true, game);
+            bootstrapType.getMethod("init").invoke(null);
+            Class<?> mixinsType = Class.forName("org.spongepowered.asm.mixin.Mixins", true, game);
+            assertDoesNotThrow(() -> mixinsType.getMethod("addConfiguration", String.class)
+                    .invoke(null, "malformed.mixins.json"));
+            Collection<?> configs = (Collection<?>) mixinsType.getMethod("getConfigs").invoke(null);
+            assertTrue(configs.stream().noneMatch(config -> {
+                try {
+                    return "malformed.mixins.json".equals(config.getClass().getMethod("getName").invoke(config));
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            }));
         }
     }
 
@@ -179,6 +231,41 @@ class MixinRuntimeBootstrapTest {
         return jar;
     }
 
+    private Path malformedModJar() throws Exception {
+        Path jar = temp.resolve("malformed-mod.jar");
+        try (var output = new JarOutputStream(Files.newOutputStream(jar))) {
+            output.putNextEntry(new JarEntry("malformed.mixins.json"));
+            output.write("{ malformed".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
+        return jar;
+    }
+
+    private URLClassLoader realMixinLoader(Path jar) {
+        Class<?>[] runtime = {
+                org.spongepowered.asm.launch.MixinBootstrap.class,
+                com.llamalad7.mixinextras.MixinExtrasBootstrap.class,
+                net.minecraft.launchwrapper.Launch.class,
+                com.google.common.collect.ImmutableList.class,
+                com.google.gson.Gson.class,
+                org.apache.logging.log4j.Logger.class,
+                org.apache.logging.log4j.core.Logger.class
+        };
+        URL[] urls = java.util.stream.Stream.concat(
+                        java.util.Arrays.stream(runtime).map(type -> type.getProtectionDomain().getCodeSource().getLocation()),
+                        java.util.stream.Stream.of(toUrl(jar)))
+                .distinct().toArray(URL[]::new);
+        return new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
+    }
+
+    private URL toUrl(Path path) {
+        try {
+            return path.toUri().toURL();
+        } catch (java.net.MalformedURLException error) {
+            throw new AssertionError(error);
+        }
+    }
+
     // A plain JVM has no Fabric Mixin service. Isolate the engine boundary while
     // exercising real classloading, JAR resources, registration and failure handling.
     private URLClassLoader gameLoader(Path jar) throws Exception {
@@ -188,11 +275,16 @@ class MixinRuntimeBootstrapTest {
             int split = type.lastIndexOf('.');
             String simple = type.substring(split + 1);
             String method = simple.equals("Mixins") ? "addConfiguration(String value)" : "init()";
-            String record = simple.equals("Mixins") ? "config = value;" : "";
+            String record = simple.equals("Mixins") ? "config = value; if (value.startsWith(\"malformed\")) return; configs.add(new Config(value));" : "";
+            String extras = simple.equals("Mixins")
+                    ? "public static final java.util.Set<Config> configs = new java.util.LinkedHashSet<>();"
+                    + "public static java.util.Set<Config> getConfigs() { return configs; }"
+                    + "public static final class Config { private final String name; Config(String name) { this.name=name; } public String getName() { return name; }}"
+                    : "";
             Path source = classes.resolve(type.replace('.', '/') + ".java");
             Files.createDirectories(source.getParent());
             Files.writeString(source, "package " + type.substring(0, split) + "; public class " + simple + " {"
-                    + "public static int calls; public static boolean gameContext; public static boolean fail; public static String config;"
+                    + "public static int calls; public static boolean gameContext; public static boolean fail; public static String config;" + extras
                     + "public static void " + method + " { calls++; " + record
                     + "gameContext = Thread.currentThread().getContextClassLoader() == " + simple + ".class.getClassLoader();"
                     + "if (fail) throw new IllegalArgumentException(\"engine failure\"); }}");

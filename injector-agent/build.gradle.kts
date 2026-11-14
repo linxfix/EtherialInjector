@@ -5,6 +5,10 @@ dependencies {
     compileOnly("io.github.llamalad7:mixinextras-common:${rootProject.extra["mixinExtrasVersion"]}")
     testImplementation("org.spongepowered:mixin:${rootProject.extra["mixinVersion"]}")
     testImplementation("io.github.llamalad7:mixinextras-common:${rootProject.extra["mixinExtrasVersion"]}")
+    testImplementation("net.minecraft:launchwrapper:1.12")
+    testImplementation("com.google.guava:guava:21.0")
+    testImplementation("com.google.code.gson:gson:2.10.1")
+    testImplementation("org.apache.logging.log4j:log4j-core:2.17.1")
 }
 tasks.test { useJUnitPlatform() }
 tasks.jar {
