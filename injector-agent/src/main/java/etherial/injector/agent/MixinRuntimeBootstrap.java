@@ -7,8 +7,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.jar.JarFile;
 
 /**
@@ -18,14 +20,9 @@ import java.util.jar.JarFile;
  * This does not install a transformer or make post-load structural changes possible.
  */
 public final class MixinRuntimeBootstrap {
-    // ClassValue ties the state lifecycle to the game-owned Mixin class. Unlike a
-    // weak-key map whose Method values retain the key's loader, this has no static
-    // strong path back to a disposable game ClassLoader.
-    private static final ClassValue<RuntimeState> STATES = new ClassValue<>() {
-        @Override protected RuntimeState computeValue(Class<?> mixinBootstrapClass) {
-            return initialise(mixinBootstrapClass.getClassLoader());
-        }
-    };
+    // RuntimeState contains only loader-independent data, so the weak key can be
+    // collected without a value -> Class -> ClassLoader retention cycle.
+    private static final Map<ClassLoader, RuntimeState> STATES = new WeakHashMap<>();
 
     private ClassLoader gameLoader;
     private Path modJar;
@@ -53,15 +50,9 @@ public final class MixinRuntimeBootstrap {
             throw new IllegalArgumentException("Cannot open mod JAR: " + normalized, error);
         }
 
-        try {
-            Class<?> mixinBootstrap = Class.forName("org.spongepowered.asm.launch.MixinBootstrap", false, gameLoader);
-            this.state = STATES.get(mixinBootstrap);
-            this.gameLoader = gameLoader;
-            this.modJar = normalized;
-        } catch (ClassNotFoundException error) {
-            throw new IllegalStateException("Cannot initialize the game Mixin runtime. Ensure the game loader has Mixin; "
-                    + "no agent-loader fallback is used.", error);
-        }
+        this.state = stateFor(gameLoader);
+        this.gameLoader = gameLoader;
+        this.modJar = normalized;
     }
 
     /** Registers a JAR-relative config once, using the game's engine and context loader. */
@@ -91,7 +82,8 @@ public final class MixinRuntimeBootstrap {
             }
             synchronized (state) {
                 if (state.registeredConfigs.contains(config)) return;
-                invoke(state.addConfiguration, config);
+                Class<?> mixins = Class.forName("org.spongepowered.asm.mixin.Mixins", false, gameLoader);
+                invoke(mixins.getMethod("addConfiguration", String.class), config);
                 if (!isInMixinState(config)) {
                     throw new IllegalStateException("Game Mixin runtime did not register config " + config
                             + "; inspect the preceding Mixin parse error");
@@ -109,6 +101,17 @@ public final class MixinRuntimeBootstrap {
         return state != null;
     }
 
+    private static RuntimeState stateFor(ClassLoader gameLoader) {
+        synchronized (STATES) {
+            RuntimeState shared = STATES.get(gameLoader);
+            if (shared == null) {
+                shared = initialise(gameLoader);
+                STATES.put(gameLoader, shared);
+            }
+            return shared;
+        }
+    }
+
     private static RuntimeState initialise(ClassLoader loader) {
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         try {
@@ -116,11 +119,11 @@ public final class MixinRuntimeBootstrap {
             Method initMixin = Class.forName("org.spongepowered.asm.launch.MixinBootstrap", false, loader).getMethod("init");
             Method initExtras = Class.forName("com.llamalad7.mixinextras.MixinExtrasBootstrap", false, loader).getMethod("init");
             Class<?> mixins = Class.forName("org.spongepowered.asm.mixin.Mixins", false, loader);
-            Method register = mixins.getMethod("addConfiguration", String.class);
-            Method configs = mixins.getMethod("getConfigs");
+            mixins.getMethod("addConfiguration", String.class);
+            mixins.getMethod("getConfigs");
             invoke(initMixin);
             invoke(initExtras);
-            return new RuntimeState(register, configs);
+            return new RuntimeState();
         } catch (ReflectiveOperationException | LinkageError error) {
             throw new IllegalStateException("Cannot initialize the game Mixin runtime. Ensure the game loader has a Mixin service and MixinExtras; "
                     + "no agent-loader fallback is used. Engine initialization may already have had global side effects.", cause(error));
@@ -130,7 +133,8 @@ public final class MixinRuntimeBootstrap {
     }
 
     private boolean isInMixinState(String config) throws ReflectiveOperationException {
-        Collection<?> configs = (Collection<?>) state.getConfigs.invoke(null);
+        Class<?> mixins = Class.forName("org.spongepowered.asm.mixin.Mixins", false, gameLoader);
+        Collection<?> configs = (Collection<?>) mixins.getMethod("getConfigs").invoke(null);
         for (Object candidate : configs) {
             if (config.equals(candidate.getClass().getMethod("getName").invoke(candidate))) return true;
         }
@@ -138,14 +142,7 @@ public final class MixinRuntimeBootstrap {
     }
 
     private static final class RuntimeState {
-        private final Method addConfiguration;
-        private final Method getConfigs;
         private final Set<String> registeredConfigs = new HashSet<>();
-
-        private RuntimeState(Method addConfiguration, Method getConfigs) {
-            this.addConfiguration = addConfiguration;
-            this.getConfigs = getConfigs;
-        }
     }
 
     private static void invoke(Method method, Object... arguments) throws ReflectiveOperationException {

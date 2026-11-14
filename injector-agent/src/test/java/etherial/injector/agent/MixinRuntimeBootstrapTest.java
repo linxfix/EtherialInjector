@@ -93,6 +93,42 @@ class MixinRuntimeBootstrapTest {
         }
     }
 
+    @Test void concurrentInstallInitializesMixinAndExtrasExactlyOnce() throws Exception {
+        Path jar = modJar();
+        try (URLClassLoader game = gameLoader(jar); var executor = Executors.newFixedThreadPool(2)) {
+            Class<?> mixinBootstrap = Class.forName("org.spongepowered.asm.launch.MixinBootstrap", true, game);
+            mixinBootstrap.getField("delayMillis").setLong(null, 150);
+            var first = new MixinRuntimeBootstrap();
+            var second = new MixinRuntimeBootstrap();
+            var start = new CountDownLatch(1);
+            var one = executor.submit(() -> { start.await(); first.install(instrumentation, game, jar); return null; });
+            var two = executor.submit(() -> { start.await(); second.install(instrumentation, game, jar); return null; });
+            start.countDown();
+            one.get(5, TimeUnit.SECONDS);
+            two.get(5, TimeUnit.SECONDS);
+            assertEquals(1, field(game, "org.spongepowered.asm.launch.MixinBootstrap", "calls"));
+            assertEquals(1, field(game, "com.llamalad7.mixinextras.MixinExtrasBootstrap", "calls"));
+        }
+    }
+
+    @Test void parentDelegatedMixinUsesPassedGameLoaderForMixinExtras() throws Exception {
+        Path jar = modJar();
+        Path parentClasses = engineClasses(temp.resolve("parent-engine"),
+                "org.spongepowered.asm.launch.MixinBootstrap", "org.spongepowered.asm.mixin.Mixins");
+        Path gameClasses = engineClasses(temp.resolve("game-engine"),
+                "com.llamalad7.mixinextras.MixinExtrasBootstrap");
+        try (URLClassLoader parent = new URLClassLoader(new URL[]{parentClasses.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
+             URLClassLoader game = new URLClassLoader(new URL[]{gameClasses.toUri().toURL(), jar.toUri().toURL()}, parent)) {
+            var bootstrap = new MixinRuntimeBootstrap();
+            bootstrap.install(instrumentation, game, jar);
+            bootstrap.registerConfig("test.mixins.json");
+            assertSame(parent, Class.forName("org.spongepowered.asm.launch.MixinBootstrap", false, game).getClassLoader());
+            assertSame(game, Class.forName("com.llamalad7.mixinextras.MixinExtrasBootstrap", false, game).getClassLoader());
+            assertEquals(1, field(parent, "org.spongepowered.asm.launch.MixinBootstrap", "calls"));
+            assertEquals(1, field(game, "com.llamalad7.mixinextras.MixinExtrasBootstrap", "calls"));
+        }
+    }
+
     @Test void suppressedEngineFailureIsNotRecordedAsSuccessful() throws Exception {
         Path jar = malformedModJar();
         try (URLClassLoader game = gameLoader(jar)) {
@@ -314,9 +350,14 @@ class MixinRuntimeBootstrapTest {
     // A plain JVM has no Fabric Mixin service. Isolate the engine boundary while
     // exercising real classloading, JAR resources, registration and failure handling.
     private URLClassLoader gameLoader(Path jar) throws Exception {
-        Path classes = Files.createDirectories(temp.resolve("engine"));
-        for (String type : new String[]{"org.spongepowered.asm.launch.MixinBootstrap",
-                "org.spongepowered.asm.mixin.Mixins", "com.llamalad7.mixinextras.MixinExtrasBootstrap"}) {
+        Path classes = engineClasses(temp.resolve("engine"), "org.spongepowered.asm.launch.MixinBootstrap",
+                "org.spongepowered.asm.mixin.Mixins", "com.llamalad7.mixinextras.MixinExtrasBootstrap");
+        return new URLClassLoader(new URL[]{classes.toUri().toURL(), jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
+    }
+
+    private Path engineClasses(Path classes, String... types) throws Exception {
+        Files.createDirectories(classes);
+        for (String type : types) {
             int split = type.lastIndexOf('.');
             String simple = type.substring(split + 1);
             String method = simple.equals("Mixins") ? "addConfiguration(String value)" : "init()";
@@ -336,6 +377,6 @@ class MixinRuntimeBootstrapTest {
                     + "if (fail) throw new IllegalArgumentException(\"engine failure\"); }}");
             assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", "-d", classes.toString(), source.toString()));
         }
-        return new URLClassLoader(new URL[]{classes.toUri().toURL(), jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
+        return classes;
     }
 }
