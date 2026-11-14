@@ -1,4 +1,11 @@
 dependencies { implementation(project(":injector-core")); implementation(project(":mixin-bridge")); implementation("org.ow2.asm:asm:9.7.1"); runtimeOnly("org.slf4j:slf4j-simple:2.0.16"); testImplementation("org.junit.jupiter:junit-jupiter:5.11.4") }
+dependencies {
+    // The game owns the Mixin service. Never bundle a second copy in the agent JAR.
+    compileOnly("org.spongepowered:mixin:${rootProject.extra["mixinVersion"]}")
+    compileOnly("io.github.llamalad7:mixinextras-common:${rootProject.extra["mixinExtrasVersion"]}")
+    testImplementation("org.spongepowered:mixin:${rootProject.extra["mixinVersion"]}")
+    testImplementation("io.github.llamalad7:mixinextras-common:${rootProject.extra["mixinExtrasVersion"]}")
+}
 tasks.test { useJUnitPlatform() }
 tasks.jar {
  dependsOn(configurations.runtimeClasspath)
