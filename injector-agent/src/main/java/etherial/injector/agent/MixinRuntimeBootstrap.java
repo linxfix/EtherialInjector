@@ -7,9 +7,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.jar.JarFile;
@@ -21,7 +18,14 @@ import java.util.jar.JarFile;
  * This does not install a transformer or make post-load structural changes possible.
  */
 public final class MixinRuntimeBootstrap {
-    private static final Map<ClassLoader, RuntimeState> STATES = Collections.synchronizedMap(new WeakHashMap<>());
+    // ClassValue ties the state lifecycle to the game-owned Mixin class. Unlike a
+    // weak-key map whose Method values retain the key's loader, this has no static
+    // strong path back to a disposable game ClassLoader.
+    private static final ClassValue<RuntimeState> STATES = new ClassValue<>() {
+        @Override protected RuntimeState computeValue(Class<?> mixinBootstrapClass) {
+            return initialise(mixinBootstrapClass.getClassLoader());
+        }
+    };
 
     private ClassLoader gameLoader;
     private Path modJar;
@@ -49,15 +53,14 @@ public final class MixinRuntimeBootstrap {
             throw new IllegalArgumentException("Cannot open mod JAR: " + normalized, error);
         }
 
-        synchronized (STATES) {
-            RuntimeState shared = STATES.get(gameLoader);
-            if (shared == null) {
-                shared = initialise(gameLoader);
-                STATES.put(gameLoader, shared);
-            }
+        try {
+            Class<?> mixinBootstrap = Class.forName("org.spongepowered.asm.launch.MixinBootstrap", false, gameLoader);
+            this.state = STATES.get(mixinBootstrap);
             this.gameLoader = gameLoader;
             this.modJar = normalized;
-            this.state = shared;
+        } catch (ClassNotFoundException error) {
+            throw new IllegalStateException("Cannot initialize the game Mixin runtime. Ensure the game loader has Mixin; "
+                    + "no agent-loader fallback is used.", error);
         }
     }
 
@@ -87,6 +90,7 @@ public final class MixinRuntimeBootstrap {
                 throw new IllegalArgumentException("Mixin config " + config + " is not visible to the game loader; add " + modJar + " first");
             }
             synchronized (state) {
+                if (state.registeredConfigs.contains(config)) return;
                 invoke(state.addConfiguration, config);
                 if (!isInMixinState(config)) {
                     throw new IllegalStateException("Game Mixin runtime did not register config " + config
@@ -105,7 +109,7 @@ public final class MixinRuntimeBootstrap {
         return state != null;
     }
 
-    private RuntimeState initialise(ClassLoader loader) {
+    private static RuntimeState initialise(ClassLoader loader) {
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         try {
             Thread.currentThread().setContextClassLoader(loader);

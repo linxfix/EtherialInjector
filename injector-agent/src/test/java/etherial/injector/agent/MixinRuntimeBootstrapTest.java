@@ -13,6 +13,9 @@ import java.nio.file.Path;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.Collection;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -57,6 +60,39 @@ class MixinRuntimeBootstrapTest {
         }
     }
 
+    @Test void concurrentInstancesRegisterConfigAtomically() throws Exception {
+        Path jar = modJar();
+        try (URLClassLoader game = gameLoader(jar); var executor = Executors.newFixedThreadPool(2)) {
+            var first = new MixinRuntimeBootstrap();
+            var second = new MixinRuntimeBootstrap();
+            first.install(instrumentation, game, jar);
+            second.install(instrumentation, game, jar);
+            Class<?> mixins = Class.forName("org.spongepowered.asm.mixin.Mixins", true, game);
+            mixins.getField("delayMillis").setLong(null, 150);
+            var start = new CountDownLatch(1);
+            var one = executor.submit(() -> { start.await(); first.registerConfig("test.mixins.json"); return null; });
+            var two = executor.submit(() -> { start.await(); second.registerConfig("test.mixins.json"); return null; });
+            start.countDown();
+            one.get(5, TimeUnit.SECONDS);
+            two.get(5, TimeUnit.SECONDS);
+            assertEquals(1, field(game, "org.spongepowered.asm.mixin.Mixins", "calls"));
+        }
+    }
+
+    @Test void distinctGameMixinClassesHaveIndependentRuntimeState() throws Exception {
+        Path jar = modJar();
+        try (URLClassLoader firstLoader = gameLoader(jar); URLClassLoader secondLoader = gameLoader(jar)) {
+            var first = new MixinRuntimeBootstrap();
+            var second = new MixinRuntimeBootstrap();
+            first.install(instrumentation, firstLoader, jar);
+            second.install(instrumentation, secondLoader, jar);
+            first.registerConfig("test.mixins.json");
+            second.registerConfig("test.mixins.json");
+            assertEquals(1, field(firstLoader, "org.spongepowered.asm.mixin.Mixins", "calls"));
+            assertEquals(1, field(secondLoader, "org.spongepowered.asm.mixin.Mixins", "calls"));
+        }
+    }
+
     @Test void suppressedEngineFailureIsNotRecordedAsSuccessful() throws Exception {
         Path jar = malformedModJar();
         try (URLClassLoader game = gameLoader(jar)) {
@@ -68,18 +104,23 @@ class MixinRuntimeBootstrapTest {
         }
     }
 
-    @Test void realMixinArtifactSuppressesMalformedConfigButLeavesNoRegisteredState() throws Exception {
+    @Test void productionBootstrapRejectsMalformedConfigSuppressedByRealMixinArtifact() throws Exception {
         Path jar = malformedModJar();
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
         try (URLClassLoader game = realMixinLoader(jar)) {
             Class<?> launch = Class.forName("net.minecraft.launchwrapper.Launch", true, game);
             var constructor = launch.getDeclaredConstructor();
             constructor.setAccessible(true);
             constructor.newInstance();
-            Class<?> bootstrapType = Class.forName("org.spongepowered.asm.launch.MixinBootstrap", true, game);
-            bootstrapType.getMethod("init").invoke(null);
+            Object launchLoader = launch.getField("classLoader").get(null);
+            launchLoader.getClass().getMethod("addClassLoaderExclusion", String.class)
+                    .invoke(launchLoader, "net.minecraft.launchwrapper.");
+            Thread.currentThread().setContextClassLoader(original);
+            var bootstrap = new MixinRuntimeBootstrap();
+            bootstrap.install(instrumentation, game, jar);
+            assertThrows(IllegalStateException.class,
+                    () -> bootstrap.registerConfig("malformed.mixins.json"));
             Class<?> mixinsType = Class.forName("org.spongepowered.asm.mixin.Mixins", true, game);
-            assertDoesNotThrow(() -> mixinsType.getMethod("addConfiguration", String.class)
-                    .invoke(null, "malformed.mixins.json"));
             Collection<?> configs = (Collection<?>) mixinsType.getMethod("getConfigs").invoke(null);
             assertTrue(configs.stream().noneMatch(config -> {
                 try {
@@ -88,6 +129,9 @@ class MixinRuntimeBootstrapTest {
                     throw new AssertionError(error);
                 }
             }));
+            assertSame(original, Thread.currentThread().getContextClassLoader());
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
         }
     }
 
@@ -249,7 +293,8 @@ class MixinRuntimeBootstrapTest {
                 com.google.common.collect.ImmutableList.class,
                 com.google.gson.Gson.class,
                 org.apache.logging.log4j.Logger.class,
-                org.apache.logging.log4j.core.Logger.class
+                org.apache.logging.log4j.core.Logger.class,
+                joptsimple.OptionSpec.class
         };
         URL[] urls = java.util.stream.Stream.concat(
                         java.util.Arrays.stream(runtime).map(type -> type.getProtectionDomain().getCodeSource().getLocation()),
@@ -284,8 +329,9 @@ class MixinRuntimeBootstrapTest {
             Path source = classes.resolve(type.replace('.', '/') + ".java");
             Files.createDirectories(source.getParent());
             Files.writeString(source, "package " + type.substring(0, split) + "; public class " + simple + " {"
-                    + "public static int calls; public static boolean gameContext; public static boolean fail; public static String config;" + extras
+                    + "public static int calls; public static boolean gameContext; public static boolean fail; public static long delayMillis; public static String config;" + extras
                     + "public static void " + method + " { calls++; " + record
+                    + "if (delayMillis > 0) try { Thread.sleep(delayMillis); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new RuntimeException(e); }"
                     + "gameContext = Thread.currentThread().getContextClassLoader() == " + simple + ".class.getClassLoader();"
                     + "if (fail) throw new IllegalArgumentException(\"engine failure\"); }}");
             assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", "-d", classes.toString(), source.toString()));
