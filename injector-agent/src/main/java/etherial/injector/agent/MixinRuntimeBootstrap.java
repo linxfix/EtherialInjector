@@ -21,7 +21,8 @@ import java.util.jar.JarFile;
  */
 public final class MixinRuntimeBootstrap {
     // RuntimeState contains only loader-independent data, so the weak key can be
-    // collected without a value -> Class -> ClassLoader retention cycle.
+    // collected without a value -> Class -> ClassLoader retention cycle. The key
+    // is the Mixin runtime's class space, which may be a parent of gameLoader.
     private static final Map<ClassLoader, RuntimeState> STATES = new WeakHashMap<>();
 
     private ClassLoader gameLoader;
@@ -102,13 +103,22 @@ public final class MixinRuntimeBootstrap {
     }
 
     private static RuntimeState stateFor(ClassLoader gameLoader) {
+        ClassLoader mixinRuntimeLoader = mixinRuntimeLoader(gameLoader);
         synchronized (STATES) {
-            RuntimeState shared = STATES.get(gameLoader);
+            RuntimeState shared = STATES.get(mixinRuntimeLoader);
             if (shared == null) {
                 shared = initialise(gameLoader);
-                STATES.put(gameLoader, shared);
+                STATES.put(mixinRuntimeLoader, shared);
             }
             return shared;
+        }
+    }
+
+    private static ClassLoader mixinRuntimeLoader(ClassLoader gameLoader) {
+        try {
+            return Class.forName("org.spongepowered.asm.launch.MixinBootstrap", false, gameLoader).getClassLoader();
+        } catch (ClassNotFoundException error) {
+            throw new IllegalStateException("Cannot resolve the game Mixin runtime", error);
         }
     }
 

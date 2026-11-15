@@ -129,6 +129,29 @@ class MixinRuntimeBootstrapTest {
         }
     }
 
+    @Test void childLoadersSharingParentMixinRuntimeInitializeItOnlyOnce() throws Exception {
+        Path jar = modJar();
+        Path parentClasses = engineClasses(temp.resolve("shared-parent-engine"),
+                "org.spongepowered.asm.launch.MixinBootstrap", "org.spongepowered.asm.mixin.Mixins");
+        Path firstClasses = engineClasses(temp.resolve("first-child-engine"),
+                "com.llamalad7.mixinextras.MixinExtrasBootstrap");
+        Path secondClasses = engineClasses(temp.resolve("second-child-engine"),
+                "com.llamalad7.mixinextras.MixinExtrasBootstrap");
+        try (URLClassLoader parent = new URLClassLoader(new URL[]{parentClasses.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
+             URLClassLoader firstChild = new URLClassLoader(new URL[]{firstClasses.toUri().toURL(), jar.toUri().toURL()}, parent);
+             URLClassLoader secondChild = new URLClassLoader(new URL[]{secondClasses.toUri().toURL(), jar.toUri().toURL()}, parent)) {
+            var first = new MixinRuntimeBootstrap();
+            var second = new MixinRuntimeBootstrap();
+            first.install(instrumentation, firstChild, jar);
+            second.install(instrumentation, secondChild, jar);
+            first.registerConfig("test.mixins.json");
+            second.registerConfig("test.mixins.json");
+            assertEquals(1, field(parent, "org.spongepowered.asm.launch.MixinBootstrap", "calls"));
+            assertEquals(1, field(firstChild, "com.llamalad7.mixinextras.MixinExtrasBootstrap", "calls"));
+            assertEquals(1, field(secondChild, "com.llamalad7.mixinextras.MixinExtrasBootstrap", "calls"));
+        }
+    }
+
     @Test void suppressedEngineFailureIsNotRecordedAsSuccessful() throws Exception {
         Path jar = malformedModJar();
         try (URLClassLoader game = gameLoader(jar)) {
