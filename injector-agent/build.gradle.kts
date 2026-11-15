@@ -4,6 +4,7 @@ dependencies {
     compileOnly("org.spongepowered:mixin:${rootProject.extra["mixinVersion"]}")
     compileOnly("io.github.llamalad7:mixinextras-common:${rootProject.extra["mixinExtrasVersion"]}")
     testImplementation("org.spongepowered:mixin:${rootProject.extra["mixinVersion"]}")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
     testImplementation("io.github.llamalad7:mixinextras-common:${rootProject.extra["mixinExtrasVersion"]}")
     testImplementation("net.minecraft:launchwrapper:1.12")
     testImplementation("com.google.guava:guava:21.0")
