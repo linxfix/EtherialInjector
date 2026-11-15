@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.function.Consumer;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -54,6 +56,9 @@ public final class MixinCompatibilityAnalyzer {
         Set<String> loadedClasses = loaded == null ? Set.of() : Set.copyOf(loaded);
         List<String> supported = new ArrayList<>();
         List<String> unsupported = new ArrayList<>();
+        List<String> notes = new ArrayList<>(List.of(
+                "Delegated to the game-owned Sponge Mixin/MixinExtras runtime: " + String.join(", ", SUPPORTED_ANNOTATIONS),
+                "Selector resolution remains owned by Mixin; annotation values are retained for diagnostics."));
         for (String mixin : mixins) {
             byte[] bytes = mixinBytecode.get(mixin);
             if (bytes == null) {
@@ -78,8 +83,10 @@ public final class MixinCompatibilityAnalyzer {
                     valid = false;
                 }
             }
-            for (Operation operation : metadata.operations) {
+            for (ParsedOperation parsed : metadata.operations) {
+                Operation operation = parsed.operation();
                 OperationDiagnostics operationDiagnostics = analyzeOperation(operation, false);
+                notes.add(mixin + ": " + operationDiagnostics.message() + " selectors=" + parsed.values());
                 if (!operationDiagnostics.supported()) {
                     unsupported.add(mixin + ": " + operationDiagnostics.message());
                     valid = false;
@@ -89,9 +96,7 @@ public final class MixinCompatibilityAnalyzer {
                 supported.add(mixin);
             }
         }
-        return new MixinDiagnostics(config.name(), mixins, supported, unsupported, List.of(
-                "Delegated to the game-owned Sponge Mixin/MixinExtras runtime: " + String.join(", ", SUPPORTED_ANNOTATIONS),
-                "Selector resolution, instance handlers, cancellable callbacks, locals, ordinal, slice, and shift are not approximated by the injector."));
+        return new MixinDiagnostics(config.name(), mixins, supported, unsupported, notes);
     }
 
     public OperationDiagnostics analyzeOperation(Operation operation, boolean targetAlreadyLoaded) {
@@ -136,7 +141,7 @@ public final class MixinCompatibilityAnalyzer {
     }
 
     private static String qualifiedName(String packageName, String mixin) {
-        if (packageName == null || packageName.isBlank() || mixin.contains(".")) return mixin;
+        if (packageName == null || packageName.isBlank() || mixin.startsWith(packageName + ".")) return mixin;
         return packageName + "." + mixin;
     }
 
@@ -151,7 +156,7 @@ public final class MixinCompatibilityAnalyzer {
             @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override public AnnotationVisitor visitAnnotation(String annotationDescriptor, boolean visible) {
-                        return operationAnnotation(metadata, annotationDescriptor);
+                        return operationAnnotation(metadata, annotationDescriptor, (access & Opcodes.ACC_STATIC) == 0);
                     }
                 };
             }
@@ -159,7 +164,7 @@ public final class MixinCompatibilityAnalyzer {
             @Override public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
                 return new FieldVisitor(Opcodes.ASM9) {
                     @Override public AnnotationVisitor visitAnnotation(String annotationDescriptor, boolean visible) {
-                        return operationAnnotation(metadata, annotationDescriptor);
+                        return operationAnnotation(metadata, annotationDescriptor, false);
                     }
                 };
             }
@@ -178,28 +183,75 @@ public final class MixinCompatibilityAnalyzer {
         };
     }
 
-    private static AnnotationVisitor operationAt(List<Operation> operations, int index) {
+    /** Additive API: the original Operation constructor remains unchanged. Values include nested slices/selectors. */
+    public record ParsedOperation(Operation operation, Map<String, Object> values) {
+        public ParsedOperation { values = Map.copyOf(values); }
+    }
+
+    public List<ParsedOperation> readOperations(byte[] bytecode) {
+        return List.copyOf(readMetadata(bytecode).operations);
+    }
+
+    private static AnnotationVisitor values(Consumer<Map<String, Object>> completed) {
+        Map<String, Object> fields = new LinkedHashMap<>();
         return new AnnotationVisitor(Opcodes.ASM9) {
-            @Override public AnnotationVisitor visitAnnotation(String name, String descriptor) {
-                if (!name.equals("at") || !descriptor.equals("Lorg/spongepowered/asm/mixin/injection/At;")) return null;
-                return new AnnotationVisitor(Opcodes.ASM9) {
-                    @Override public void visit(String key, Object value) {
-                        if (key.equals("value")) {
-                            Operation old = operations.get(index);
-                            operations.set(index, new Operation(old.annotation(), String.valueOf(value), old.instanceHandler(), old.cancellable(), old.locals(), old.ordinal(), old.slice(), old.shift()));
-                        }
-                    }
-                };
+            @Override public void visit(String name, Object value) {
+                if (value != null && value.getClass().isArray()) {
+                    var array = new ArrayList<Object>();
+                    for (int i = 0; i < java.lang.reflect.Array.getLength(value); i++) array.add(java.lang.reflect.Array.get(value, i));
+                    fields.put(name, List.copyOf(array));
+                } else fields.put(name, value);
             }
+            @Override public void visitEnum(String name, String descriptor, String value) { fields.put(name, value); }
+            @Override public AnnotationVisitor visitAnnotation(String name, String descriptor) {
+                return values(value -> fields.put(name, value));
+            }
+            @Override public AnnotationVisitor visitArray(String name) { return array(value -> fields.put(name, value)); }
+            @Override public void visitEnd() { completed.accept(java.util.Collections.unmodifiableMap(new LinkedHashMap<>(fields))); }
         };
     }
 
-    private static AnnotationVisitor operationAnnotation(MixinMetadata metadata, String annotationDescriptor) {
-        String annotation = annotationName(annotationDescriptor);
-        if (!isMixinAnnotation(annotationDescriptor) || !SUPPORTED_ANNOTATIONS.contains(annotation)) return null;
-        metadata.operations.add(new Operation(annotation, "", false, false, false, -1, "", "NONE"));
-        return operationAt(metadata.operations, metadata.operations.size() - 1);
+    private static AnnotationVisitor array(Consumer<List<Object>> completed) {
+        List<Object> elements = new ArrayList<>();
+        return new AnnotationVisitor(Opcodes.ASM9) {
+            @Override public void visit(String name, Object value) { elements.add(value); }
+            @Override public void visitEnum(String name, String descriptor, String value) { elements.add(value); }
+            @Override public AnnotationVisitor visitAnnotation(String name, String descriptor) { return values(elements::add); }
+            @Override public AnnotationVisitor visitArray(String name) { return array(elements::add); }
+            @Override public void visitEnd() { completed.accept(List.copyOf(elements)); }
+        };
     }
+
+    private static AnnotationVisitor operationAnnotation(MixinMetadata metadata, String annotationDescriptor, boolean instance) {
+        String annotation = annotationName(annotationDescriptor);
+        if (!isMixinAnnotation(annotationDescriptor)) return null;
+        if (!SUPPORTED_ANNOTATIONS.contains(annotation) && !annotationDescriptor.contains("/injection/")
+                && !annotationDescriptor.contains("/injector/")) return null;
+        return values(fields -> {
+            Object rawAt = fields.get("at");
+            List<?> ats = rawAt instanceof List<?> list ? list : rawAt == null ? List.of(Map.of()) : List.of(rawAt);
+            if (ats.isEmpty()) ats = List.of(Map.of());
+            for (Object raw : ats) {
+                Map<?, ?> at = raw instanceof Map<?, ?> map ? map : Map.of();
+                Object ordinal = at.containsKey("ordinal") ? at.get("ordinal") : fields.get("ordinal");
+                Object slice = at.get("slice");
+                if (slice == null) slice = sliceId(fields.get("slice"));
+                Object locals = fields.get("locals");
+                Operation operation = new Operation(annotation, text(at.get("value"), ""), instance,
+                        Boolean.TRUE.equals(fields.get("cancellable")), locals != null && !"NO_CAPTURE".equals(locals) && !Boolean.FALSE.equals(locals),
+                        ordinal instanceof Number number ? number.intValue() : -1, text(slice, ""), text(at.get("shift"), "NONE"));
+                metadata.operations.add(new ParsedOperation(operation, fields));
+            }
+        });
+    }
+
+    private static Object sliceId(Object value) {
+        if (value instanceof Map<?, ?> map) return map.get("id");
+        if (value instanceof List<?> list && !list.isEmpty()) return sliceId(list.getFirst());
+        return value;
+    }
+
+    private static String text(Object value, String fallback) { return value == null ? fallback : String.valueOf(value); }
 
     private static void addTarget(MixinMetadata metadata, Object value) {
         if (value instanceof Type type) metadata.targets.add(type.getClassName());
@@ -218,6 +270,6 @@ public final class MixinCompatibilityAnalyzer {
 
     private static final class MixinMetadata {
         private final List<String> targets = new ArrayList<>();
-        private final List<Operation> operations = new ArrayList<>();
+        private final List<ParsedOperation> operations = new ArrayList<>();
     }
 }

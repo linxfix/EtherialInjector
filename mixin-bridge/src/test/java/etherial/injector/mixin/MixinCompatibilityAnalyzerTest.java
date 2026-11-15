@@ -16,6 +16,45 @@ import org.junit.jupiter.api.Test;
 class MixinCompatibilityAnalyzerTest {
     private final MixinCompatibilityAnalyzer analyzer = new MixinCompatibilityAnalyzer();
 
+    @Test void parsesRealAnnotationArraysEnumsAndSelectorValues() {
+        var diagnostics = analyzer.analyze(config(), Set.of(), Map.of("example.ExampleMixin", detailedMixin(2, "AFTER")));
+        assertTrue(diagnostics.unsupported().isEmpty(), diagnostics.toString());
+        String notes = diagnostics.notes().toString();
+        for (String detail : List.of("cancellable callback", "instance handler", "locals", "ordinal=2", "slice=range", "shift=AFTER",
+                "render()V", "Lexample/Target;call()V", "opcode=182", "by=1", "remap=false", "INVOKE", "RETURN")) {
+            assertTrue(notes.contains(detail), "Missing " + detail + " in " + notes);
+        }
+    }
+
+    @Test void rejectsInvalidOrdinalAndShiftFromBytecode() {
+        assertTrue(analyzer.analyze(config(), Set.of(), Map.of("example.ExampleMixin", detailedMixin(-2, "NONE")))
+                .unsupported().stream().anyMatch(s -> s.contains("ordinal")));
+        assertTrue(analyzer.analyze(config(), Set.of(), Map.of("example.ExampleMixin", detailedMixin(0, "INVALID")))
+                .unsupported().stream().anyMatch(s -> s.contains("shift")));
+    }
+
+    private static byte[] detailedMixin(int ordinal, String shift) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/ExampleMixin", null, "java/lang/Object", null);
+        var mixin = writer.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
+        var targets = mixin.visitArray("targets"); targets.visit(null, "example.Target"); targets.visitEnd(); mixin.visitEnd();
+        var method = writer.visitMethod(Opcodes.ACC_PUBLIC, "handler", "()V", null, null);
+        var inject = method.visitAnnotation("Lorg/spongepowered/asm/mixin/injection/Inject;", true);
+        inject.visit("cancellable", true);
+        inject.visitEnum("locals", "Lorg/spongepowered/asm/mixin/injection/callback/LocalCapture;", "CAPTURE_FAILHARD");
+        var methods = inject.visitArray("method"); methods.visit(null, "render()V"); methods.visitEnd();
+        var ats = inject.visitArray("at");
+        var at = ats.visitAnnotation(null, "Lorg/spongepowered/asm/mixin/injection/At;");
+        at.visit("value", "INVOKE"); at.visit("ordinal", ordinal); at.visit("slice", "range");
+        at.visit("target", "Lexample/Target;call()V"); at.visit("opcode", 182); at.visit("by", 1); at.visit("remap", false);
+        at.visitEnum("shift", "Lorg/spongepowered/asm/mixin/injection/At$Shift;", shift); at.visitEnd();
+        at = ats.visitAnnotation(null, "Lorg/spongepowered/asm/mixin/injection/At;"); at.visit("value", "RETURN"); at.visitEnd(); ats.visitEnd();
+        var slices = inject.visitArray("slice"); var slice = slices.visitAnnotation(null, "Lorg/spongepowered/asm/mixin/injection/Slice;");
+        slice.visit("id", "range"); var from = slice.visitAnnotation("from", "Lorg/spongepowered/asm/mixin/injection/At;");
+        from.visit("value", "HEAD"); from.visitEnd(); slice.visitEnd(); slices.visitEnd();
+        inject.visitEnd(); method.visitEnd(); writer.visitEnd(); return writer.toByteArray();
+    }
+
     @Test
     void delegatesRequestedInjectionFamiliesToMixinAndMixinExtras() {
         assertTrue(analyzer.supportedAnnotations().containsAll(List.of(

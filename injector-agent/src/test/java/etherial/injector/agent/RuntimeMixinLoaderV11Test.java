@@ -2,6 +2,7 @@ package etherial.injector.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
@@ -19,6 +20,70 @@ import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 
 class RuntimeMixinLoaderV11Test {
+    @Test void allFabricAliasesUseValidatedGameRuntime() throws Exception {
+        try (URLClassLoader game = newGame()) {
+            var inst = instrumentation(game);
+            for (String command : new String[]{"LOAD_FABRIC_MOD", "LOAD_FABRIC_MOD_V11", "LOAD_FULL_RUNTIME"}) {
+                assertTrue(AgentEntry.executeCommand(command, modJar().toString(), inst).contains("1 config"));
+            }
+        }
+    }
+
+    @Test void validatesEveryConfigBeforeAddingTheJarOrInitializingMixin() throws Exception {
+        Path jar = jar(Map.of("fabric.mod.json", "{\"mixins\":[\"valid.json\",\"invalid.json\"]}",
+                "valid.json", "{\"mixins\":[]}", "invalid.json", "{\"package\":\"missing\",\"mixins\":[\"Mixin\"]}"));
+        try (URLClassLoader game = newGame()) {
+            int urls = game.getURLs().length;
+            var error = assertThrows(IllegalStateException.class, () -> RuntimeMixinLoaderV11.loadFabricMod(instrumentation(game), jar));
+            assertTrue(error.getMessage().contains("bytecode"), error.toString());
+            assertEquals(urls, game.getURLs().length);
+        }
+    }
+
+    @Test void reportsPartialRegistrationAndDoesNotTryEntrypointsAfterEngineFailure() throws Exception {
+        Path jar = jar(Map.of("fabric.mod.json", "{\"mixins\":[\"valid.json\",\"reject.json\"]}",
+                "valid.json", "{}", "reject.json", "{}"));
+        try (URLClassLoader game = newGame()) {
+            var error = assertThrows(IllegalStateException.class, () -> FullRuntimeCommand.load(instrumentation(game), jar));
+            assertTrue(error.getMessage().contains("registered=[valid.json]"), error.toString());
+            assertTrue(error.getMessage().contains("attempted=reject.json"), error.toString());
+            assertTrue(error.getMessage().contains("restart"), error.toString());
+        }
+    }
+
+    @Test void preflightsUnsupportedEntrypointsBeforeRegistration() throws Exception {
+        Path jar = jar(Map.of("fabric.mod.json", "{\"mixins\":\"valid.json\",\"entrypoints\":{\"server\":[{\"value\":\"Example\",\"adapter\":\"custom\"}]}}",
+                "valid.json", "{}"));
+        try (URLClassLoader game = newGame()) {
+            int urls = game.getURLs().length;
+            assertThrows(IllegalArgumentException.class, () -> RuntimeMixinLoaderV11.loadFabricMod(instrumentation(game), jar));
+            assertEquals(urls, game.getURLs().length);
+        }
+    }
+
+    static URLClassLoader newGame() throws Exception {
+        Path classes = gameClasses();
+        return (URLClassLoader) Class.forName("fake.KnotClassLoader", true,
+                new URLClassLoader(new URL[]{classes.toUri().toURL()}, ClassLoader.getPlatformClassLoader()))
+                .getConstructor(URL[].class).newInstance((Object) new URL[]{classes.toUri().toURL()});
+    }
+
+    static Instrumentation instrumentation(ClassLoader game) throws Exception {
+        Class<?> minecraft = Class.forName("net.minecraft.client.MinecraftClient", true, game);
+        return (Instrumentation) Proxy.newProxyInstance(RuntimeMixinLoaderV11Test.class.getClassLoader(),
+                new Class<?>[]{Instrumentation.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getAllLoadedClasses")) return new Class<?>[]{minecraft};
+                    throw new AssertionError("Unexpected instrumentation call: " + method);
+                });
+    }
+
+    static Path jar(Map<String, String> entries) throws IOException {
+        Path jar = Files.createTempFile("integration-remediation", ".jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            for (var entry : entries.entrySet()) write(out, entry.getKey(), entry.getValue());
+        }
+        return jar;
+    }
     @Test
     void registersFabricConfigThroughTheGameMixinRuntime() throws Exception {
         Path gameClasses = gameClasses();
@@ -53,7 +118,7 @@ class RuntimeMixinLoaderV11Test {
                 "net/minecraft/client/MinecraftClient.java", "package net.minecraft.client; public class MinecraftClient {}",
                 "org/spongepowered/asm/launch/MixinBootstrap.java", "package org.spongepowered.asm.launch; public final class MixinBootstrap { public static void init() {} }",
                 "com/llamalad7/mixinextras/MixinExtrasBootstrap.java", "package com.llamalad7.mixinextras; public final class MixinExtrasBootstrap { public static void init() {} }",
-                "org/spongepowered/asm/mixin/Mixins.java", "package org.spongepowered.asm.mixin; public final class Mixins { public static String config; public static void addConfiguration(String value) { config = value; } public static java.util.Set<Object> getConfigs() { return java.util.Set.of(new Config(config)); } public record Config(String name) { public String getName() { return name; } } }",
+                "org/spongepowered/asm/mixin/Mixins.java", "package org.spongepowered.asm.mixin; public final class Mixins { public static String config; public static void addConfiguration(String value) { if(value.equals(\"reject.json\")) throw new IllegalStateException(\"rejected\"); config = value; } public static java.util.Set<Object> getConfigs() { return java.util.Set.of(new Config(config)); } public record Config(String name) { public String getName() { return name; } } }",
                 "fake/KnotClassLoader.java", "package fake; public class KnotClassLoader extends java.net.URLClassLoader { public KnotClassLoader(java.net.URL[] urls) { super(urls, ClassLoader.getPlatformClassLoader()); } public void addUrlFwd(java.net.URL url) { addURL(url); } }");
         for (Map.Entry<String, String> source : sources.entrySet()) {
             Path file = root.resolve(source.getKey());

@@ -64,7 +64,7 @@ public final class AgentEntryV10 {
         }
         if (command.equals("LOAD_MIXIN_CONFIG")) return RuntimeMixinLoaderV10.load(instrumentation, Path.of(payload));
         if (command.equals("LOAD_FULL_RUNTIME")) return FullRuntimeCommand.load(instrumentation, Path.of(payload));
-        if (isFabricModCommand(command)) return RuntimeMixinLoaderV11.loadFabricMod(instrumentation, Path.of(payload));
+        if (isFabricModCommand(command)) return FullRuntimeCommand.load(instrumentation, Path.of(payload));
         if (command.equals("NONE")) return "Agent active; no runtime action requested";
         throw new IllegalArgumentException("Unknown agent command: " + command);
     }

@@ -52,7 +52,7 @@ public final class FabricRuntimeMetadata {
             Map<String, List<Entrypoint>> entrypoints = new LinkedHashMap<>();
             JsonNode declared = fabric.path("entrypoints");
             if (!declared.isMissingNode() && !declared.isObject()) throw invalid("entrypoints must be an object");
-            for (String type : List.of("main", "client")) {
+            for (String type : List.of("main", "client", "server")) {
                 List<Entrypoint> values = entrypoints(declared.path(type), "entrypoints." + type);
                 if (!values.isEmpty()) entrypoints.put(type, values);
             }

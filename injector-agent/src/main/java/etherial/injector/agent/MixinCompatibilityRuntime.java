@@ -49,6 +49,34 @@ public final class MixinCompatibilityRuntime {
         }
     }
 
+    /** Side-effect-free preflight: read the selected JAR, never a stale agent/context-loader resource. */
+    public MixinDiagnostics validateJarConfig(Path modJar, String config, Set<String> loadedClassNames) {
+        if (config == null || config.isBlank() || config.startsWith("/") || config.contains("\\") || config.contains(":" )
+                || java.util.Arrays.asList(config.split("/", -1)).contains("..")) {
+            throw new IllegalArgumentException("Expected a JAR-relative Mixin config path: " + config);
+        }
+        try (var jar = new java.util.jar.JarFile(modJar.toFile())) {
+            var entry = jar.getJarEntry(config);
+            if (entry == null || entry.isDirectory()) throw new IllegalArgumentException("Missing Mixin config " + config);
+            MixinConfigReader.Config parsed;
+            try (var input = jar.getInputStream(entry)) { parsed = new MixinConfigReader().read(input, config); }
+            var bytecode = new LinkedHashMap<String, byte[]>();
+            for (String mixin : java.util.stream.Stream.of(parsed.mixins(), parsed.client(), parsed.server()).flatMap(List::stream).toList()) {
+                String name = parsed.packageName().isBlank() || mixin.startsWith(parsed.packageName() + ".")
+                        ? mixin : parsed.packageName() + "." + mixin;
+                var classEntry = jar.getJarEntry(name.replace('.', '/') + ".class");
+                if (classEntry != null && !classEntry.isDirectory()) {
+                    try (var input = jar.getInputStream(classEntry)) { bytecode.put(name, input.readAllBytes()); }
+                }
+            }
+            diagnostics = analyzer.analyze(parsed, Set.copyOf(loadedClassNames), bytecode);
+            return diagnostics;
+        } catch (IOException | RuntimeException error) {
+            throw new IllegalArgumentException("Cannot validate Mixin config " + config + " from " + modJar
+                    + "; fix the JSON/class resources before registration: " + error.getMessage(), error);
+        }
+    }
+
     public List<String> supportedAnnotations() {
         return analyzer.supportedAnnotations();
     }

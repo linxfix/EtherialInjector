@@ -13,9 +13,27 @@ public final class EntrypointRuntime {
     }
 
     public List<Object> loadEntrypoints(ClassLoader classLoader) {
+        return loadEntrypoints(classLoader, null, ignored -> {});
+    }
+
+    /** Validates every definition before any entrypoint constructor can run. */
+    public void validateDefinitions() {
+        for (var definitions : metadata.entrypointDefinitions().values()) for (var definition : definitions) {
+            if (!definition.adapter().equals("default")) throw new IllegalArgumentException("Fabric language adapter '"
+                    + definition.adapter() + "' is not supported for entrypoint " + definition.value()
+                    + "; only default Java constructor entrypoints are supported");
+            if (definition.value().contains("::")) throw new IllegalArgumentException("Fabric entrypoint " + definition.value()
+                    + " uses :: member syntax; use a supported Fabric language adapter instead");
+        }
+    }
+
+    List<Object> loadEntrypoints(ClassLoader classLoader, String environment, java.util.function.Consumer<String> constructed) {
         Objects.requireNonNull(classLoader, "classLoader");
+        validateDefinitions();
         List<Object> loaded = new ArrayList<>();
-        for (List<FabricRuntimeMetadata.Entrypoint> definitions : metadata.entrypointDefinitions().values()) {
+        for (var group : metadata.entrypointDefinitions().entrySet()) {
+            if (environment != null && !group.getKey().equals("main") && !group.getKey().equals(environment)) continue;
+            List<FabricRuntimeMetadata.Entrypoint> definitions = group.getValue();
             for (FabricRuntimeMetadata.Entrypoint definition : definitions) {
                 String name = definition.value();
                 if (!definition.adapter().equals("default")) {
@@ -28,6 +46,7 @@ public final class EntrypointRuntime {
                 }
                 try {
                     loaded.add(Class.forName(name, true, classLoader).getDeclaredConstructor().newInstance());
+                    constructed.accept(name);
                 } catch (ReflectiveOperationException | LinkageError error) {
                     throw new IllegalStateException("Cannot load Fabric entrypoint " + name + " with the game/mod classloader", error);
                 }

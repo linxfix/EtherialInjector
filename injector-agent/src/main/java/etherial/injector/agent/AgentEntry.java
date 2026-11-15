@@ -51,9 +51,8 @@ public final class AgentEntry {
         } catch (Throwable error) { System.err.println("[ETHERIAL] attach handshake failed: " + error); }
     }
     static String executeCommand(String command, String payload, Instrumentation instrumentation) throws Exception {
-        // Preserve the original entry's standalone JSON and Fabric routing.
+        // Preserve standalone JSON behavior; Fabric aliases share the validated V11 path.
         if (command.equals("LOAD_MIXIN_CONFIG")) return RuntimeMixinLoader.load(instrumentation, Path.of(payload));
-        if (command.equals("LOAD_FABRIC_MOD")) return RuntimeMixinLoader.loadFabricMod(instrumentation, Path.of(payload));
         return AgentEntryV10.executeCommand(command, payload, instrumentation);
     }
 }

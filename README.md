@@ -13,9 +13,10 @@ full-runtime registration. Prebuilt launchers must be rebuilt to use this routin
 Both agent entry classes accept `LOAD_FULL_RUNTIME`, `LOAD_FABRIC_MOD_V11`,
 `LOAD_FABRIC_MOD`, `LOAD_MIXIN_CONFIG`, `LOAD_MODULE`, `HUD_TEST`, and `NONE`.
 Unknown commands fail explicitly. Existing legacy command implementations are
-preserved, including the original AgentEntry JSON/Fabric routing and V10's
+preserved, including the original AgentEntry standalone JSON routing and V10's
 standalone JSON rejection. Agent-Class remains AgentEntryV10; Premain-Class
-remains AgentEntry. Premain does not automatically install a full-runtime mod.
+remains AgentEntry. Both Fabric aliases now share the validated V11/full-runtime
+path in both entries. Premain does not automatically install a full-runtime mod.
 
 For explicit compatibility routing use
 `AttachManager.attach(pid, agentJar, payload, "LOAD_FABRIC_MOD_V11", timeout)`.
@@ -41,12 +42,20 @@ claim of verified live compatibility with every Minecraft/Fabric version.
 The game loader must already provide a working Mixin service and MixinExtras.
 The agent JAR intentionally does not package a second Mixin runtime.
 
-`LOAD_FULL_RUNTIME` uses Fabric metadata discovery, registers configs through the
-game loader, and constructs supported common/client entrypoint objects. Plugins
+`LOAD_FULL_RUNTIME` validates every config and its mixin class bytecode directly
+from the mod JAR before appending its URL or initializing Mixin. Already loaded
+targets and unsupported annotation values fail preflight. It registers configs through the
+game loader, and constructs supported common/client or common/server entrypoint objects. Plugins
 and refmaps are resolved in the game/mod class space. Default Java constructor
 entrypoints are supported; custom language adapters and `::` member syntax are
 rejected. Construction does not invoke Fabric initialization callbacks. Config
 registration alone does not retransform already loaded targets.
+
+Registration failures include a transaction report with confirmed configs,
+the attempted operation and completed constructors. URL append, game-owned Mixin
+state and constructor side effects may persist; restart after partial failure.
+There is no safe generic unregister or classloader rollback. Configs are checked
+again before registration, but this does not make concurrent game class loading atomic.
 
 FabricRuntimeServices exposes deferred block/item/entity registration and
 resource-pack add/remove operations through an explicitly supplied lifecycle
@@ -69,7 +78,8 @@ rollback checks hashes and refuses external changes, can report partial failures
 and does not promise reversible structural edits. The agent manifest enables
 retransformation and disables redefinition. Full-runtime registration is not an
 atomic transaction, does not automatically journal every game-owned Mixin change,
-and has no rollback wire command. Task 6 implementation is unchanged.
+and has no rollback wire command. Actual transformer/journal command wiring
+remains follow-up work.
 
 ## Build and verification
 
@@ -91,3 +101,9 @@ API must be available. This smoke test does not launch Minecraft; it cannot veri
 actual injections, lifecycle callbacks, registry objects, resource-pack reloads,
 or rollback in a Fabric client. Provision a matching Fabric runtime and mappings
 before claiming those integration scenarios pass.
+
+If the Gradle worker cannot find test classes, `tools/verify-runtime.ps1 -Gradle
+<absolute-gradle.bat> -Jdk <absolute-jdk-directory>` compiles and runs the JUnit
+engine directly. Use `-TestClasses` with fully qualified class names for a focused
+run. The current remediation status and remaining integration work are recorded
+in [the remediation report](docs/integration-remediation-report.md).

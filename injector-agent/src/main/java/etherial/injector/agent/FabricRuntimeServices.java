@@ -48,7 +48,7 @@ public final class FabricRuntimeServices implements AutoCloseable {
             pendingRegistrations.remove(0);
         }
         for (RuntimeResourcePack pack : resourcePacks.values()) {
-            loadResourcePack(pack);
+            if (!pack.isLoaded()) loadResourcePack(pack);
         }
         lifecycle = Lifecycle.READY;
     }

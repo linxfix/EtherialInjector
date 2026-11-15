@@ -12,6 +12,21 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class FabricRuntimeServicesTest {
+    @Test void readinessRetryDoesNotReloadPreviouslyActivatedPacks() {
+        RecordingBackend backend = new RecordingBackend() {
+            boolean fail = true;
+            @Override public void addResourcePack(RuntimeResourcePack pack) {
+                if (pack.identifier().equals("second") && fail) { fail = false; throw new IllegalStateException("retry"); }
+                super.addResourcePack(pack);
+            }
+        };
+        var services = new FabricRuntimeServices(backend);
+        services.addResourcePack(new RuntimeResourcePack("first", Path.of("first.zip")));
+        services.addResourcePack(new RuntimeResourcePack("second", Path.of("second.zip")));
+        assertThrows(IllegalStateException.class, services::markRegistryReady);
+        services.markRegistryReady();
+        assertEquals(1, backend.operations.stream().filter("pack+:first"::equals).count());
+    }
     @Test
     void defersAllRegistryOperationsUntilFabricRegistriesAreReady() {
         RecordingBackend backend = new RecordingBackend();

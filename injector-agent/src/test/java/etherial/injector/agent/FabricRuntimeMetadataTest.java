@@ -17,6 +17,10 @@ import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 
 class FabricRuntimeMetadataTest {
+    @Test void retainsDedicatedServerEntrypoints() throws Exception {
+        var metadata = FabricRuntimeMetadata.read(modJar("{\"entrypoints\":{\"server\":[\"example.Server\"]}}", Map.of()));
+        assertEquals(List.of("example.Server"), metadata.entrypoints().get("server"));
+    }
     @Test
     void readsClientAndCommonEntrypointsMixinArraysRefmapsAndPlugins() throws Exception {
         Path jar = modJar("""
