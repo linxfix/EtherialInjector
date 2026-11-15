@@ -14,7 +14,7 @@ final class FullRuntimeCommand {
             return "[command=LOAD_FULL_RUNTIME, phase=ATTACH, backend=GAME_MIXIN] "
                     + RuntimeMixinLoaderV11.loadFabricMod(instrumentation, modJar)
                     + ". Config registration only; loaded targets were not retransformed. "
-                    + "Entrypoint objects were constructed; Fabric lifecycle callbacks were not invoked. "
+                    + "Entrypoints initialized through the explicit game-owned Fabric adapter. "
                     + "Structural changes require installation before class definition.";
         } catch (Exception | LinkageError error) {
             throw new IllegalStateException("[command=LOAD_FULL_RUNTIME, phase=ATTACH, backend=GAME_MIXIN] "

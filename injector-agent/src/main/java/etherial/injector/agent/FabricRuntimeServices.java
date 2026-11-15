@@ -14,6 +14,21 @@ import java.util.Set;
  * to the game classloader and performs the actual Fabric API calls.
  */
 public final class FabricRuntimeServices implements AutoCloseable {
+    private static final ThreadLocal<FabricRuntimeServices> CURRENT = new ThreadLocal<>();
+
+    /** Available during runtime-owned constructors, initializers and game-thread actions. */
+    public static FabricRuntimeServices current() {
+        FabricRuntimeServices services = CURRENT.get();
+        if (services == null) throw new IllegalStateException("No active Fabric lifecycle action; use the game runtime executor");
+        return services;
+    }
+
+    static void withCurrent(FabricRuntimeServices services, Runnable action) {
+        FabricRuntimeServices previous = CURRENT.get();
+        CURRENT.set(services);
+        try { action.run(); }
+        finally { if (previous == null) CURRENT.remove(); else CURRENT.set(previous); }
+    }
     private final RegistryBackend backend;
     private final List<Registration> pendingRegistrations = new ArrayList<>();
     private final Map<String, RuntimeResourcePack> resourcePacks = new LinkedHashMap<>();

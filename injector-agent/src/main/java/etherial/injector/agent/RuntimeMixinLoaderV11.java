@@ -31,11 +31,14 @@ final class RuntimeMixinLoaderV11 {
         // Resolve the append operation before any global engine/constructor side effects.
         var addUrl = gameLoader.getClass().getMethod("addUrlFwd", java.net.URL.class);
         addUrl.setAccessible(true);
+        GameFabricRuntime fabric = GameFabricRuntime.connect(gameLoader);
         var registered = new ArrayList<String>();
         var constructed = new ArrayList<String>();
+        var initialized = new ArrayList<String>();
         String attempted = "addUrlFwd";
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
-        synchronized (gameLoader) {
+        // Do not hold the classloader monitor while waiting for its game thread.
+        synchronized (fabric) {
             try {
                 Thread.currentThread().setContextClassLoader(gameLoader);
                 addUrl.invoke(gameLoader, jarPath.toUri().toURL());
@@ -50,17 +53,16 @@ final class RuntimeMixinLoaderV11 {
                     runtime.registerConfig(config);
                     registered.add(config);
                 }
-                attempted = "entrypoint construction";
-                boolean client = Arrays.stream(instrumentation.getAllLoadedClasses()).anyMatch(type -> type.getClassLoader() == gameLoader
-                        && (type.getName().equals("net.minecraft.class_310") || type.getName().equals("net.minecraft.client.MinecraftClient")));
-                int count = entrypoints.loadEntrypoints(gameLoader, client ? "client" : "server", constructed::add).size();
+                attempted = "entrypoint initialization";
+                fabric.execute(() -> entrypoints.initializeEntrypoints(gameLoader, fabric.environment(), constructed::add, initialized::add));
+                int count = initialized.size();
                 return "Fabric Mixin runtime registered " + registered.size() + " config(s), "
                         + metadata.refmaps().size() + " refmap(s), " + metadata.plugins().size() + " plugin(s), and "
-                        + count + " common/" + (client ? "client" : "server") + " entrypoint(s). Transaction report: registered="
-                        + registered + ", constructed=" + constructed;
+                        + count + " common/" + fabric.environment() + " entrypoint(s). Transaction report: registered="
+                        + registered + ", constructed=" + constructed + ", initialized=" + initialized + ". " + fabric.diagnostics();
             } catch (Exception | LinkageError failure) {
                 throw new IllegalStateException("Transaction report: registered=" + registered + ", attempted=" + attempted
-                        + ", constructed=" + constructed + ". URL append, engine state, the failing operation and constructor side effects "
+                        + ", constructed=" + constructed + ", initialized=" + initialized + ". URL append, engine state, the failing operation and constructor/initializer side effects "
                         + "may persist; no safe Mixin unregister/classloader rollback exists. Do not retry blindly; restart with the mod installed. Cause: "
                         + failure.getMessage(), failure);
             } finally { Thread.currentThread().setContextClassLoader(previous); }

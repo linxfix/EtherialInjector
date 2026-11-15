@@ -20,6 +20,32 @@ import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 
 class RuntimeMixinLoaderV11Test {
+    @Test void missingBackendFailsBeforeAppendingModUrl() throws Exception {
+        try (URLClassLoader game = newGame(false)) {
+            int urls = game.getURLs().length;
+            var error = assertThrows(IllegalStateException.class,
+                    () -> FullRuntimeCommand.load(instrumentation(game), modJar()));
+            assertTrue(error.getMessage().contains("etherial.fabric.adapter"), error.toString());
+            assertEquals(urls, game.getURLs().length);
+        }
+    }
+
+    @Test void fullRuntimeInvokesLifecycleAndResourcePackCommandsThroughGameAdapter() throws Exception {
+        Path jar = jar(Map.of("fabric.mod.json", "{\"entrypoints\":{\"main\":[\"fake.Initializer\"]}}"));
+        try (URLClassLoader game = newGame()) {
+            var inst = instrumentation(game);
+            String result = FullRuntimeCommand.load(inst, jar);
+            assertTrue(result.contains("initialized=[fake.Initializer]"), result);
+            assertEquals("main", Class.forName("fake.Initializer", true, game).getField("called").get(null));
+            Path pack = Files.createTempDirectory("runtime-pack");
+            assertTrue(AgentEntry.executeCommand("ADD_RESOURCE_PACK", "test:pack|" + pack, inst).contains("test:pack"));
+            assertTrue(AgentEntry.executeCommand("REMOVE_RESOURCE_PACK", "test:pack", inst).contains("true"));
+            AgentEntry.executeCommand("CLOSE_FABRIC_RUNTIME", "", inst);
+            String events = Class.forName("etherial.fabric.EtherialRuntimeAdapter", true, game).getField("events").get(null).toString();
+            assertTrue(events.contains("add:test:pack"), events);
+            assertTrue(events.contains("remove:test:pack"), events);
+        }
+    }
     @Test void allFabricAliasesUseValidatedGameRuntime() throws Exception {
         try (URLClassLoader game = newGame()) {
             var inst = instrumentation(game);
@@ -62,7 +88,11 @@ class RuntimeMixinLoaderV11Test {
     }
 
     static URLClassLoader newGame() throws Exception {
-        Path classes = gameClasses();
+        return newGame(true);
+    }
+
+    static URLClassLoader newGame(boolean adapter) throws Exception {
+        Path classes = gameClasses(adapter);
         return (URLClassLoader) Class.forName("fake.KnotClassLoader", true,
                 new URLClassLoader(new URL[]{classes.toUri().toURL()}, ClassLoader.getPlatformClassLoader()))
                 .getConstructor(URL[].class).newInstance((Object) new URL[]{classes.toUri().toURL()});
@@ -113,13 +143,33 @@ class RuntimeMixinLoaderV11Test {
     }
 
     private static Path gameClasses() throws IOException {
+        return gameClasses(true);
+    }
+
+    private static Path gameClasses(boolean adapter) throws IOException {
         Path root = Files.createTempDirectory("v11-game");
-        Map<String, String> sources = Map.of(
+        Map<String, String> sources = new java.util.HashMap<>(Map.of(
+                "fake/Initializer.java", "package fake; public class Initializer { public static String called; public void onInitialize() { called = \"main\"; } }",
                 "net/minecraft/client/MinecraftClient.java", "package net.minecraft.client; public class MinecraftClient {}",
                 "org/spongepowered/asm/launch/MixinBootstrap.java", "package org.spongepowered.asm.launch; public final class MixinBootstrap { public static void init() {} }",
                 "com/llamalad7/mixinextras/MixinExtrasBootstrap.java", "package com.llamalad7.mixinextras; public final class MixinExtrasBootstrap { public static void init() {} }",
                 "org/spongepowered/asm/mixin/Mixins.java", "package org.spongepowered.asm.mixin; public final class Mixins { public static String config; public static void addConfiguration(String value) { if(value.equals(\"reject.json\")) throw new IllegalStateException(\"rejected\"); config = value; } public static java.util.Set<Object> getConfigs() { return java.util.Set.of(new Config(config)); } public record Config(String name) { public String getName() { return name; } } }",
-                "fake/KnotClassLoader.java", "package fake; public class KnotClassLoader extends java.net.URLClassLoader { public KnotClassLoader(java.net.URL[] urls) { super(urls, ClassLoader.getPlatformClassLoader()); } public void addUrlFwd(java.net.URL url) { addURL(url); } }");
+                "fake/KnotClassLoader.java", "package fake; public class KnotClassLoader extends java.net.URLClassLoader { public KnotClassLoader(java.net.URL[] urls) { super(urls, ClassLoader.getPlatformClassLoader()); } public void addUrlFwd(java.net.URL url) { addURL(url); } }"));
+        if (adapter) sources.put("etherial/fabric/EtherialRuntimeAdapter.java", """
+                package etherial.fabric;
+                public class EtherialRuntimeAdapter {
+                    public static String events = "";
+                    public String environment() { return "client"; }
+                    public void execute(Runnable action) { action.run(); }
+                    public void onRegistriesReady(Runnable callback) { callback.run(); }
+                    public void registerBlock(String id, Object value) { events += "block:" + id + ";"; }
+                    public void registerItem(String id, Object value) { events += "item:" + id + ";"; }
+                    public void registerEntity(String id, Object value) { events += "entity:" + id + ";"; }
+                    public void addResourcePack(String id, java.nio.file.Path path) { events += "add:" + id + ";"; }
+                    public void removeResourcePack(String id) { events += "remove:" + id + ";"; }
+                    public void close() { events += "close;"; }
+                }
+                """);
         for (Map.Entry<String, String> source : sources.entrySet()) {
             Path file = root.resolve(source.getKey());
             Files.createDirectories(file.getParent());

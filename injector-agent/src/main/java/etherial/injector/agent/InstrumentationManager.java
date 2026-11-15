@@ -118,13 +118,19 @@ public final class InstrumentationManager {
             EarlyStructuralTransformer.StructuralTransformation transformation) {
         Objects.requireNonNull(instrumentation, "instrumentation");
         Objects.requireNonNull(gameLoader, "gameLoader");
+        return installEarlyStructuralTransformer(instrumentation, loader -> loader == gameLoader, targets, transformation);
+    }
+
+    static EarlyStructuralTransformer installEarlyStructuralTransformer(
+            Instrumentation instrumentation, java.util.function.Predicate<ClassLoader> loaders, Set<String> targets,
+            EarlyStructuralTransformer.StructuralTransformation transformation) {
         Set<String> normalizedTargets = Set.copyOf(Objects.requireNonNull(targets, "targets").stream()
                 .map(EarlyStructuralTransformer::binaryName).toList());
         if (normalizedTargets.isEmpty()) throw new IllegalArgumentException("At least one structural target is required");
 
         var alreadyLoaded = new ArrayList<String>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {
-            if (type.getClassLoader() == gameLoader && normalizedTargets.contains(type.getName())) alreadyLoaded.add(type.getName());
+            if (loaders.test(type.getClassLoader()) && normalizedTargets.contains(type.getName())) alreadyLoaded.add(type.getName());
         }
         if (!alreadyLoaded.isEmpty()) {
             throw new IllegalStateException("Cannot install structural changes for already loaded class(es) " + alreadyLoaded
@@ -132,7 +138,7 @@ public final class InstrumentationManager {
                     + "or change superclass/interfaces.");
         }
 
-        EarlyStructuralTransformer transformer = new EarlyStructuralTransformer(gameLoader, normalizedTargets, transformation);
+        EarlyStructuralTransformer transformer = new EarlyStructuralTransformer(loaders, normalizedTargets, transformation);
         instrumentation.addTransformer(transformer, false);
         phaseDiagnostics = "Early structural transformer installed for " + normalizedTargets.size()
                 + " target(s) in phase BEFORE_CLASS_DEFINITION; retransformation disabled";

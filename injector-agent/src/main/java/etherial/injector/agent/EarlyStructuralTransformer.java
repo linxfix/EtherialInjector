@@ -20,12 +20,16 @@ public final class EarlyStructuralTransformer implements ClassFileTransformer {
 
     private static final String PHASE = "BEFORE_CLASS_DEFINITION";
 
-    private final ClassLoader gameLoader;
+    private final java.util.function.Predicate<ClassLoader> gameLoader;
     private final Set<String> targets;
     private final StructuralTransformation transformation;
     private volatile String diagnostics = "Early structural transformer is waiting in phase " + PHASE;
 
     public EarlyStructuralTransformer(ClassLoader gameLoader, Set<String> targets, StructuralTransformation transformation) {
+        this(loader -> loader == Objects.requireNonNull(gameLoader, "gameLoader"), targets, transformation);
+    }
+
+    EarlyStructuralTransformer(java.util.function.Predicate<ClassLoader> gameLoader, Set<String> targets, StructuralTransformation transformation) {
         this.gameLoader = Objects.requireNonNull(gameLoader, "gameLoader");
         this.targets = Set.copyOf(Objects.requireNonNull(targets, "targets"));
         this.transformation = Objects.requireNonNull(transformation, "transformation");
@@ -33,7 +37,7 @@ public final class EarlyStructuralTransformer implements ClassFileTransformer {
 
     public boolean canTransform(String className, ClassLoader loader, boolean loaded) {
         String binaryName = binaryName(className);
-        if (loader != gameLoader || !targets.contains(binaryName)) return false;
+        if (!gameLoader.test(loader) || !targets.contains(binaryName)) return false;
         if (loaded) throw structuralPhaseError(binaryName);
         return true;
     }
@@ -66,7 +70,7 @@ public final class EarlyStructuralTransformer implements ClassFileTransformer {
     public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
                             ProtectionDomain protectionDomain, byte[] classfileBuffer) throws IllegalClassFormatException {
         String binaryName = binaryName(className);
-        if (loader != gameLoader || !targets.contains(binaryName)) return null;
+        if (!gameLoader.test(loader) || !targets.contains(binaryName)) return null;
         if (classBeingRedefined != null) throw structuralPhaseFormatError(binaryName);
         return transformBeforeDefinition(binaryName, classfileBuffer);
     }

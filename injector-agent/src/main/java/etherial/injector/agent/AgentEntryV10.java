@@ -9,8 +9,14 @@ import java.util.jar.JarFile;
 
 public final class AgentEntryV10 {
     private AgentEntryV10() {}
-    public static void premain(String args, Instrumentation instrumentation) { initialize(args, instrumentation); }
-    public static void agentmain(String args, Instrumentation instrumentation) { initialize(args, instrumentation); }
+    public static void premain(String args, Instrumentation instrumentation) {
+        EarlyAgentRuntime.enter(args, instrumentation, true);
+        initialize(AgentEntry.startupArgs(args), instrumentation);
+    }
+    public static void agentmain(String args, Instrumentation instrumentation) {
+        EarlyAgentRuntime.enter(args, instrumentation, false);
+        initialize(args, instrumentation);
+    }
 
     private static void initialize(String args, Instrumentation instrumentation) {
         try {
@@ -56,6 +62,11 @@ public final class AgentEntryV10 {
     }
 
     static String executeCommand(String command, String payload, Instrumentation instrumentation) throws Exception {
+        if (command.equals("INSTALL_STRUCTURAL")) return EarlyAgentRuntime.installPlan(instrumentation, Path.of(payload));
+        if (command.equals("STRUCTURAL_DIAGNOSTICS")) return EarlyAgentRuntime.diagnostics();
+        if (java.util.Set.of("ADD_RESOURCE_PACK", "REMOVE_RESOURCE_PACK", "CLOSE_FABRIC_RUNTIME", "FABRIC_DIAGNOSTICS").contains(command)) {
+            return GameFabricRuntime.command(command, payload, instrumentation);
+        }
         if (command.equals("HUD_TEST")) return RuntimeHudTransformer.install(instrumentation);
         if (command.equals("LOAD_MODULE")) {
             var loaded = RuntimeCore.modules().load(Path.of(payload));

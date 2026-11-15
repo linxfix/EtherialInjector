@@ -9,8 +9,15 @@ import java.util.jar.JarFile;
 
 public final class AgentEntry {
     private AgentEntry() {}
-    public static void premain(String args, Instrumentation instrumentation) { initialize(args, instrumentation); }
-    public static void agentmain(String args, Instrumentation instrumentation) { initialize(args, instrumentation); }
+    public static void premain(String args, Instrumentation instrumentation) {
+        EarlyAgentRuntime.enter(args, instrumentation, true);
+        initialize(startupArgs(args), instrumentation);
+    }
+    public static void agentmain(String args, Instrumentation instrumentation) {
+        EarlyAgentRuntime.enter(args, instrumentation, false);
+        initialize(args, instrumentation);
+    }
+    static String startupArgs(String args) { return args != null && args.startsWith("structural=") ? null : args; }
 
     private static void initialize(String args, Instrumentation instrumentation) {
         if (AgentLifecycle.begin()) {

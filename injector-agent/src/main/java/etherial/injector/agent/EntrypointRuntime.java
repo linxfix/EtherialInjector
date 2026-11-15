@@ -28,6 +28,19 @@ public final class EntrypointRuntime {
     }
 
     List<Object> loadEntrypoints(ClassLoader classLoader, String environment, java.util.function.Consumer<String> constructed) {
+        return loadEntrypoints(classLoader, environment, constructed, null);
+    }
+
+    List<Object> initializeEntrypoints(ClassLoader loader, String environment,
+                                      java.util.function.Consumer<String> constructed,
+                                      java.util.function.Consumer<String> initialized) {
+        Objects.requireNonNull(FabricRuntimeServices.current(), "runtime services");
+        return loadEntrypoints(loader, environment, constructed, initialized);
+    }
+
+    private List<Object> loadEntrypoints(ClassLoader classLoader, String environment,
+                                        java.util.function.Consumer<String> constructed,
+                                        java.util.function.Consumer<String> initialized) {
         Objects.requireNonNull(classLoader, "classLoader");
         validateDefinitions();
         List<Object> loaded = new ArrayList<>();
@@ -45,10 +58,22 @@ public final class EntrypointRuntime {
                             + " uses :: member syntax; use a supported Fabric language adapter instead");
                 }
                 try {
-                    loaded.add(Class.forName(name, true, classLoader).getDeclaredConstructor().newInstance());
+                    Object entrypoint = Class.forName(name, true, classLoader).getDeclaredConstructor().newInstance();
+                    loaded.add(entrypoint);
                     constructed.accept(name);
+                    if (initialized != null) {
+                        String callback = switch (group.getKey()) {
+                            case "main" -> "onInitialize";
+                            case "client" -> "onInitializeClient";
+                            case "server" -> "onInitializeServer";
+                            default -> throw new IllegalArgumentException("Unsupported Fabric lifecycle group: " + group.getKey());
+                        };
+                        entrypoint.getClass().getMethod(callback).invoke(entrypoint);
+                        initialized.accept(name);
+                    }
                 } catch (ReflectiveOperationException | LinkageError error) {
-                    throw new IllegalStateException("Cannot load Fabric entrypoint " + name + " with the game/mod classloader", error);
+                    throw new IllegalStateException("Cannot construct/initialize Fabric entrypoint " + name
+                            + " with the game/mod classloader: " + error, error);
                 }
             }
         }

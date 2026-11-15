@@ -1,0 +1,126 @@
+> Task :injector-agent:processResources NO-SOURCE
+> Task :mixin-bridge:processResources NO-SOURCE
+> Task :injector-core:processResources NO-SOURCE
+> Task :bytecode-engine:processResources NO-SOURCE
+> Task :compileJava NO-SOURCE
+> Task :injector-agent:processTestResources NO-SOURCE
+> Task :integration-tests:compileJava NO-SOURCE
+> Task :mixin-bridge:processTestResources NO-SOURCE
+> Task :bytecode-engine:processTestResources NO-SOURCE
+> Task :injector-bootstrap:processResources NO-SOURCE
+> Task :injector-core:processTestResources NO-SOURCE
+> Task :processResources NO-SOURCE
+> Task :integration-tests:processResources NO-SOURCE
+> Task :injector-bootstrap:processTestResources NO-SOURCE
+> Task :module-api:compileJava UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :integration-tests:classes UP-TO-DATE
+> Task :module-api:processResources NO-SOURCE
+> Task :module-api:classes UP-TO-DATE
+> Task :integration-tests:processTestResources NO-SOURCE
+> Task :compileTestJava NO-SOURCE
+> Task :processTestResources NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :module-api:jar UP-TO-DATE
+> Task :test NO-SOURCE
+> Task :injector-gui:processResources
+> Task :test-module:processResources
+> Task :bytecode-engine:compileJava UP-TO-DATE
+> Task :injector-gui:processTestResources NO-SOURCE
+> Task :bytecode-engine:classes UP-TO-DATE
+> Task :bytecode-engine:jar UP-TO-DATE
+> Task :injector-core:compileJava UP-TO-DATE
+> Task :injector-core:classes UP-TO-DATE
+> Task :test-module:compileJava UP-TO-DATE
+> Task :test-module:classes
+> Task :injector-core:jar UP-TO-DATE
+> Task :test-module:compileTestJava NO-SOURCE
+
+> Task :injector-agent:dependencies
+
+------------------------------------------------------------
+Project ':injector-agent'
+------------------------------------------------------------
+
+compileClasspath - Compile classpath for source set 'main'.
++--- org.spongepowered:mixin:0.8.7
++--- io.github.llamalad7:mixinextras-common:0.5.0
++--- project :injector-core
+|    +--- project :module-api
+|    \--- project :bytecode-engine
+|         +--- project :module-api
+|         +--- org.ow2.asm:asm:9.7.1
+|         \--- org.ow2.asm:asm-util:9.7.1
+|              +--- org.ow2.asm:asm:9.7.1
+|              +--- org.ow2.asm:asm-tree:9.7.1
+|              |    \--- org.ow2.asm:asm:9.7.1
+|              \--- org.ow2.asm:asm-analysis:9.7.1
+|                   \--- org.ow2.asm:asm-tree:9.7.1 (*)
++--- project :mixin-bridge
+|    +--- project :injector-core (*)
+|    \--- com.fasterxml.jackson.core:jackson-databind:2.18.2
+|         +--- com.fasterxml.jackson.core:jackson-annotations:2.18.2
+|         |    \--- com.fasterxml.jackson:jackson-bom:2.18.2
+|         |         +--- com.fasterxml.jackson.core:jackson-annotations:2.18.2 (c)
+|         |         +--- com.fasterxml.jackson.core:jackson-core:2.18.2 (c)
+|         |         \--- com.fasterxml.jackson.core:jackson-databind:2.18.2 (c)
+|         +--- com.fasterxml.jackson.core:jackson-core:2.18.2
+|         |    \--- com.fasterxml.jackson:jackson-bom:2.18.2 (*)
+|         \--- com.fasterxml.jackson:jackson-bom:2.18.2 (*)
+\--- org.ow2.asm:asm:9.7.1
+
+(c) - A dependency constraint, not a dependency. The dependency affected by the constraint occurs elsewhere in the tree.
+(*) - Indicates repeated occurrences of a transitive dependency subtree. Gradle expands transitive dependency subtrees only once per project; repeat occurrences only display the root of the subtree, followed by this annotation.
+
+A web-based, searchable dependency report is available by adding the --scan option.
+
+> Task :test-module:processTestResources NO-SOURCE
+> Task :test-module:testClasses UP-TO-DATE
+> Task :mixin-bridge:compileJava UP-TO-DATE
+> Task :mixin-bridge:classes UP-TO-DATE
+> Task :bytecode-engine:compileTestJava UP-TO-DATE
+> Task :module-api:compileTestJava UP-TO-DATE
+> Task :test-module:test NO-SOURCE
+> Task :bytecode-engine:testClasses UP-TO-DATE
+> Task :module-api:processTestResources NO-SOURCE
+> Task :module-api:testClasses UP-TO-DATE
+> Task :mixin-bridge:jar UP-TO-DATE
+> Task :injector-agent:compileJava UP-TO-DATE
+> Task :mixin-bridge:compileTestJava NO-SOURCE
+> Task :injector-core:compileTestJava UP-TO-DATE
+> Task :injector-agent:classes UP-TO-DATE
+> Task :mixin-bridge:testClasses UP-TO-DATE
+> Task :injector-core:testClasses UP-TO-DATE
+> Task :mixin-bridge:test NO-SOURCE
+> Task :injector-bootstrap:compileJava UP-TO-DATE
+> Task :injector-bootstrap:classes UP-TO-DATE
+> Task :injector-bootstrap:jar
+> Task :injector-bootstrap:compileTestJava NO-SOURCE
+> Task :injector-bootstrap:testClasses UP-TO-DATE
+> Task :integration-tests:compileTestJava
+> Task :integration-tests:testClasses
+> Task :injector-agent:jar
+> Task :injector-bootstrap:test NO-SOURCE
+> Task :injector-gui:compileJava
+> Task :injector-gui:classes
+> Task :injector-gui:compileTestJava NO-SOURCE
+> Task :injector-agent:compileTestJava UP-TO-DATE
+> Task :injector-gui:testClasses UP-TO-DATE
+> Task :injector-agent:testClasses UP-TO-DATE
+> Task :injector-gui:test NO-SOURCE
+> Task :module-api:test
+> Task :bytecode-engine:test
+> Task :injector-core:test
+> Task :integration-tests:test
+> Task :injector-agent:test
+
+[Incubating] Problems report is available at: file:///C:/Users/Malin/OneDrive/%D0%A0%D0%B0%D0%B1%D0%BE%D1%87%D0%B8%D0%B9%20%D1%81%D1%82%D0%BE%D0%BB/ETHERIAL-RUNTIME-source/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.14.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 7s
+27 actionable tasks: 12 executed, 15 up-to-date
