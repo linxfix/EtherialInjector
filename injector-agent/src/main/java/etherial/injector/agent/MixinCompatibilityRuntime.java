@@ -19,6 +19,7 @@ public final class MixinCompatibilityRuntime {
     private final MixinRuntimeBootstrap bootstrap;
     private volatile MixinDiagnostics diagnostics;
     private volatile Instrumentation instrumentation;
+    private volatile ClassLoader gameLoader;
 
     public MixinCompatibilityRuntime() {
         this(new MixinCompatibilityAnalyzer(), new MixinRuntimeBootstrap());
@@ -78,16 +79,29 @@ public final class MixinCompatibilityRuntime {
     }
 
     public void install(Instrumentation instrumentation, ClassLoader gameLoader, Path modJar) {
-        this.instrumentation = Objects.requireNonNull(instrumentation, "instrumentation");
-        bootstrap.install(instrumentation, gameLoader, modJar);
+        Instrumentation activeInstrumentation = Objects.requireNonNull(instrumentation, "instrumentation");
+        ClassLoader activeGameLoader = Objects.requireNonNull(gameLoader, "gameLoader");
+        bootstrap.install(activeInstrumentation, activeGameLoader, modJar);
+        this.instrumentation = activeInstrumentation;
+        this.gameLoader = activeGameLoader;
     }
 
     private Set<String> loadedClassNames() {
         Instrumentation activeInstrumentation = instrumentation;
-        if (activeInstrumentation == null) return Set.of();
+        ClassLoader activeGameLoader = gameLoader;
+        if (activeInstrumentation == null || activeGameLoader == null) return Set.of();
         return java.util.Arrays.stream(activeInstrumentation.getAllLoadedClasses())
+                .filter(type -> isInGameLoaderHierarchy(type.getClassLoader(), activeGameLoader))
                 .map(Class::getName)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    private static boolean isInGameLoaderHierarchy(ClassLoader loadedBy, ClassLoader gameLoader) {
+        if (loadedBy == null) return true;
+        for (ClassLoader loader = gameLoader; loader != null; loader = loader.getParent()) {
+            if (loader == loadedBy) return true;
+        }
+        return false;
     }
 
     /** Delegates registration without interpreting injection bytecode. */
