@@ -81,13 +81,123 @@ class FabricRuntimeServicesTest {
         assertDoesNotThrow(services::close);
     }
 
-    private static final class RecordingBackend implements FabricRuntimeServices.RegistryBackend {
-        private final List<String> operations = new ArrayList<>();
+    @Test
+    void keepsUnappliedRegistrationsAndRetriesAfterBackendFailure() {
+        FailingBackend backend = new FailingBackend();
+        FabricRuntimeServices services = new FabricRuntimeServices(backend);
+        services.registerBlock("example:first", "first");
+        services.registerItem("example:second", "second");
+        backend.failItemOnce = true;
+
+        assertThrows(IllegalStateException.class, services::markRegistryReady);
+
+        assertFalse(services.isRegistryReady());
+        assertEquals(1, services.pendingRegistrationCount());
+        assertThrows(IllegalArgumentException.class,
+                () -> services.registerBlock("example:first", "duplicate"));
+
+        services.markRegistryReady();
+
+        assertTrue(services.isRegistryReady());
+        assertEquals(0, services.pendingRegistrationCount());
+        assertEquals(List.of("block:example:first=first", "item:example:second=second"), backend.operations);
+    }
+
+    @Test
+    void rollsBackResourcePackAfterReadyTimeLoadFailureAndAllowsRetry() {
+        FailingBackend backend = new FailingBackend();
+        FabricRuntimeServices services = new FabricRuntimeServices(backend);
+        services.markRegistryReady();
+        RuntimeResourcePack failedPack = new RuntimeResourcePack("example:assets", Path.of("assets.zip"));
+        backend.failPackOnce = true;
+
+        assertThrows(IllegalStateException.class, () -> services.addResourcePack(failedPack));
+
+        assertFalse(failedPack.isLoaded());
+        assertFalse(services.removeResourcePack("example:assets"));
+        RuntimeResourcePack retry = new RuntimeResourcePack("example:assets", Path.of("assets.zip"));
+        assertDoesNotThrow(() -> services.addResourcePack(retry));
+        assertTrue(retry.isLoaded());
+        assertTrue(services.removeResourcePack("example:assets"));
+        assertFalse(retry.isLoaded());
+    }
+
+    @Test
+    void retainsQueuedPackAndRetriesAfterReadinessLoadFailure() {
+        FailingBackend backend = new FailingBackend();
+        FabricRuntimeServices services = new FabricRuntimeServices(backend);
+        RuntimeResourcePack pack = new RuntimeResourcePack("example:assets", Path.of("assets.zip"));
+        services.addResourcePack(pack);
+        backend.failPackOnce = true;
+
+        assertThrows(IllegalStateException.class, services::markRegistryReady);
+
+        assertFalse(services.isRegistryReady());
+        assertFalse(pack.isLoaded());
+        services.markRegistryReady();
+        assertTrue(services.isRegistryReady());
+        assertTrue(pack.isLoaded());
+        assertTrue(services.removeResourcePack("example:assets"));
+        assertDoesNotThrow(services::close);
+    }
+
+    @Test
+    void keepsLoadedPackTrackedWhenRemovalFailsSoCloseCanRetry() {
+        FailingBackend backend = new FailingBackend();
+        FabricRuntimeServices services = new FabricRuntimeServices(backend);
+        services.markRegistryReady();
+        RuntimeResourcePack pack = new RuntimeResourcePack("example:assets", Path.of("assets.zip"));
+        services.addResourcePack(pack);
+        backend.failRemoveOnce = true;
+
+        assertThrows(IllegalStateException.class, () -> services.removeResourcePack("example:assets"));
+
+        assertTrue(pack.isLoaded());
+        assertThrows(IllegalArgumentException.class, () -> services.addResourcePack(
+                new RuntimeResourcePack("example:assets", Path.of("replacement.zip"))));
+        assertDoesNotThrow(services::close);
+        assertFalse(pack.isLoaded());
+        assertEquals(FabricRuntimeServices.Lifecycle.CLOSED, services.lifecycle());
+    }
+
+    private static class RecordingBackend implements FabricRuntimeServices.RegistryBackend {
+        protected final List<String> operations = new ArrayList<>();
 
         @Override public void registerBlock(String identifier, Object block) { operations.add("block:" + identifier + "=" + block); }
         @Override public void registerItem(String identifier, Object item) { operations.add("item:" + identifier + "=" + item); }
         @Override public void registerEntity(String identifier, Object entity) { operations.add("entity:" + identifier + "=" + entity); }
         @Override public void addResourcePack(RuntimeResourcePack pack) { operations.add("pack+:" + pack.identifier()); }
         @Override public void removeResourcePack(RuntimeResourcePack pack) { operations.add("pack-:" + pack.identifier()); }
+    }
+
+    private static final class FailingBackend extends RecordingBackend {
+        private boolean failItemOnce;
+        private boolean failPackOnce;
+        private boolean failRemoveOnce;
+
+        @Override public void registerItem(String identifier, Object item) {
+            if (failItemOnce) {
+                failItemOnce = false;
+                throw new IllegalStateException("item registration failed");
+            }
+            super.registerItem(identifier, item);
+        }
+
+        @Override public void addResourcePack(RuntimeResourcePack pack) {
+            if (failPackOnce) {
+                failPackOnce = false;
+                operations.add("pack+:" + pack.identifier());
+                throw new IllegalStateException("pack load failed");
+            }
+            super.addResourcePack(pack);
+        }
+
+        @Override public void removeResourcePack(RuntimeResourcePack pack) {
+            if (failRemoveOnce) {
+                failRemoveOnce = false;
+                throw new IllegalStateException("pack removal failed");
+            }
+            super.removeResourcePack(pack);
+        }
     }
 }

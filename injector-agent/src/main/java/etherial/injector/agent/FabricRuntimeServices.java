@@ -42,15 +42,15 @@ public final class FabricRuntimeServices implements AutoCloseable {
     public synchronized void markRegistryReady() {
         requireOpen();
         if (lifecycle == Lifecycle.READY) return;
-        lifecycle = Lifecycle.READY;
-        List<Registration> registrations = List.copyOf(pendingRegistrations);
-        pendingRegistrations.clear();
-        for (Registration registration : registrations) {
+        while (!pendingRegistrations.isEmpty()) {
+            Registration registration = pendingRegistrations.get(0);
             registration.apply(backend);
+            pendingRegistrations.remove(0);
         }
         for (RuntimeResourcePack pack : resourcePacks.values()) {
             loadResourcePack(pack);
         }
+        lifecycle = Lifecycle.READY;
     }
 
     public synchronized void addResourcePack(RuntimeResourcePack pack) {
@@ -60,18 +60,27 @@ public final class FabricRuntimeServices implements AutoCloseable {
         if (previous != null) {
             throw new IllegalArgumentException("Resource pack identifier is already registered: " + pack.identifier());
         }
-        if (lifecycle == Lifecycle.READY) loadResourcePack(pack);
+        if (lifecycle == Lifecycle.READY) {
+            try {
+                loadResourcePack(pack);
+            } catch (RuntimeException | Error failure) {
+                resourcePacks.remove(pack.identifier(), pack);
+                throw failure;
+            }
+        }
     }
 
     /** Removes an active provider or cancels a queued pack before readiness. */
     public synchronized boolean removeResourcePack(String identifier) {
         requireOpen();
-        RuntimeResourcePack pack = resourcePacks.remove(requireIdentifier(identifier));
+        String checkedIdentifier = requireIdentifier(identifier);
+        RuntimeResourcePack pack = resourcePacks.get(checkedIdentifier);
         if (pack == null) return false;
         if (pack.isLoaded()) {
             backend.removeResourcePack(pack);
             pack.markUnloaded();
         }
+        resourcePacks.remove(checkedIdentifier, pack);
         return true;
     }
 
@@ -110,8 +119,14 @@ public final class FabricRuntimeServices implements AutoCloseable {
             throw new IllegalArgumentException(kind.displayName + " identifier is already registered: " + checkedIdentifier);
         }
         Registration registration = new Registration(kind, checkedIdentifier, value);
-        if (lifecycle == Lifecycle.READY) registration.apply(backend);
-        else pendingRegistrations.add(registration);
+        if (lifecycle == Lifecycle.READY) {
+            try {
+                registration.apply(backend);
+            } catch (RuntimeException | Error failure) {
+                identifiers.remove(checkedIdentifier);
+                throw failure;
+            }
+        } else pendingRegistrations.add(registration);
     }
 
     private Set<String> identifiers(RegistryKind kind) {
@@ -123,8 +138,23 @@ public final class FabricRuntimeServices implements AutoCloseable {
     }
 
     private void loadResourcePack(RuntimeResourcePack pack) {
-        backend.addResourcePack(pack);
-        pack.markLoaded();
+        try {
+            backend.addResourcePack(pack);
+            pack.markLoaded();
+        } catch (RuntimeException | Error failure) {
+            rollbackFailedPackLoad(pack, failure);
+            throw failure;
+        }
+    }
+
+    private void rollbackFailedPackLoad(RuntimeResourcePack pack, Throwable failure) {
+        try {
+            backend.removeResourcePack(pack);
+        } catch (RuntimeException | Error rollbackFailure) {
+            failure.addSuppressed(rollbackFailure);
+        } finally {
+            pack.markUnloaded();
+        }
     }
 
     private void requireOpen() {
