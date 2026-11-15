@@ -18,6 +18,7 @@ public final class MixinCompatibilityRuntime {
     private final MixinCompatibilityAnalyzer analyzer;
     private final MixinRuntimeBootstrap bootstrap;
     private volatile MixinDiagnostics diagnostics;
+    private volatile Instrumentation instrumentation;
 
     public MixinCompatibilityRuntime() {
         this(new MixinCompatibilityAnalyzer(), new MixinRuntimeBootstrap());
@@ -29,13 +30,18 @@ public final class MixinCompatibilityRuntime {
     }
 
     public MixinDiagnostics validateConfig(Path config) {
+        return validateConfig(config, loadedClassNames());
+    }
+
+    /** Validates a config against an explicit snapshot of already loaded target class names. */
+    public MixinDiagnostics validateConfig(Path config, Set<String> loadedClassNames) {
         Path normalized = Objects.requireNonNull(config, "config").toAbsolutePath().normalize();
         if (!Files.isRegularFile(normalized)) {
             throw new IllegalArgumentException("Mixin config is not a readable file: " + normalized);
         }
         try (var input = Files.newInputStream(normalized)) {
             MixinConfigReader.Config parsed = new MixinConfigReader().read(input, normalized.getFileName().toString());
-            diagnostics = analyzer.analyze(parsed, Set.of(), readMixinBytecode(parsed, normalized));
+            diagnostics = analyzer.analyze(parsed, Set.copyOf(Objects.requireNonNull(loadedClassNames, "loadedClassNames")), readMixinBytecode(parsed, normalized));
             return diagnostics;
         } catch (IOException error) {
             throw new IllegalArgumentException("Malformed Mixin config " + normalized + "; fix the JSON before registering it with Mixin", error);
@@ -72,7 +78,16 @@ public final class MixinCompatibilityRuntime {
     }
 
     public void install(Instrumentation instrumentation, ClassLoader gameLoader, Path modJar) {
+        this.instrumentation = Objects.requireNonNull(instrumentation, "instrumentation");
         bootstrap.install(instrumentation, gameLoader, modJar);
+    }
+
+    private Set<String> loadedClassNames() {
+        Instrumentation activeInstrumentation = instrumentation;
+        if (activeInstrumentation == null) return Set.of();
+        return java.util.Arrays.stream(activeInstrumentation.getAllLoadedClasses())
+                .map(Class::getName)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     /** Delegates registration without interpreting injection bytecode. */

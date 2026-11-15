@@ -48,6 +48,8 @@ class MixinCompatibilityAnalyzerTest {
     @Test
     void acceptsOnlySupportedAtSelectorsAndReportsPostLoadStructuralOperations() {
         assertTrue(analyzer.analyzeOperation(new MixinCompatibilityAnalyzer.Operation(
+                "@ModifyConstant", "", false, false, false, -1, "", "NONE"), false).supported());
+        assertTrue(analyzer.analyzeOperation(new MixinCompatibilityAnalyzer.Operation(
                 "@ModifyConstant", "FIELD", false, false, false, -1, "", "NONE"), false).supported());
         assertTrue(analyzer.analyzeOperation(new MixinCompatibilityAnalyzer.Operation(
                 "@Inject", "RETURN", false, false, false, -1, "", "BEFORE"), false).supported());
@@ -70,6 +72,14 @@ class MixinCompatibilityAnalyzerTest {
 
         assertTrue(diagnostics.unsupported().stream().anyMatch(message -> message.contains("example.Target") && message.contains("already loaded")));
         assertFalse(diagnostics.unsupported().stream().anyMatch(message -> message.contains("requires @At")));
+    }
+
+    @Test
+    void readsShadowAnnotationsFromFields() {
+        var diagnostics = analyzer.analyze(config(), Set.of(),
+                Map.of("example.ExampleMixin", mixinWithFieldShadowBytecode()));
+
+        assertEquals(List.of("example.ExampleMixin"), diagnostics.supported());
     }
 
     private static byte[] mixinBytecode() {
@@ -102,6 +112,21 @@ class MixinCompatibilityAnalyzerTest {
             operation.visitEnd();
             method.visitEnd();
         }
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] mixinWithFieldShadowBytecode() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/ExampleMixin", null, "java/lang/Object", null);
+        AnnotationVisitor mixin = writer.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", true);
+        AnnotationVisitor targets = mixin.visitArray("value");
+        targets.visit(null, Type.getType("Lexample/Target;"));
+        targets.visitEnd();
+        mixin.visitEnd();
+        var field = writer.visitField(Opcodes.ACC_PRIVATE, "shadowed", "I", null, null);
+        field.visitAnnotation("Lorg/spongepowered/asm/mixin/Shadow;", true).visitEnd();
+        field.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }

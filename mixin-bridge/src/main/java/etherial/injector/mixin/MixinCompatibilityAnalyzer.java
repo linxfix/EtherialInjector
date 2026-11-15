@@ -9,6 +9,7 @@ import java.util.Map;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -22,7 +23,7 @@ public final class MixinCompatibilityAnalyzer {
     private static final Set<String> SUPPORTED_AT_VALUES = Set.of("HEAD", "TAIL", "INVOKE", "FIELD", "RETURN");
     private static final Set<String> SUPPORTED_SHIFTS = Set.of("NONE", "BEFORE", "AFTER", "BY");
     private static final Set<String> POST_LOAD_STRUCTURAL = Set.of("@Accessor", "@Invoker");
-    private static final Set<String> WITHOUT_AT = Set.of("@Accessor", "@Invoker", "@Shadow");
+    private static final Set<String> WITHOUT_AT = Set.of("@Accessor", "@Invoker", "@Shadow", "@ModifyConstant");
 
     public record Operation(String annotation, String at, boolean instanceHandler, boolean cancellable,
                             boolean locals, int ordinal, String slice, String shift) {
@@ -150,11 +151,15 @@ public final class MixinCompatibilityAnalyzer {
             @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override public AnnotationVisitor visitAnnotation(String annotationDescriptor, boolean visible) {
-                        String annotation = annotationName(annotationDescriptor);
-                        if (!isMixinAnnotation(annotationDescriptor) || !SUPPORTED_ANNOTATIONS.contains(annotation)) return null;
-                        Operation operation = new Operation(annotation, "", false, false, false, -1, "", "NONE");
-                        metadata.operations.add(operation);
-                        return operationAt(metadata.operations, metadata.operations.size() - 1);
+                        return operationAnnotation(metadata, annotationDescriptor);
+                    }
+                };
+            }
+
+            @Override public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                return new FieldVisitor(Opcodes.ASM9) {
+                    @Override public AnnotationVisitor visitAnnotation(String annotationDescriptor, boolean visible) {
+                        return operationAnnotation(metadata, annotationDescriptor);
                     }
                 };
             }
@@ -187,6 +192,13 @@ public final class MixinCompatibilityAnalyzer {
                 };
             }
         };
+    }
+
+    private static AnnotationVisitor operationAnnotation(MixinMetadata metadata, String annotationDescriptor) {
+        String annotation = annotationName(annotationDescriptor);
+        if (!isMixinAnnotation(annotationDescriptor) || !SUPPORTED_ANNOTATIONS.contains(annotation)) return null;
+        metadata.operations.add(new Operation(annotation, "", false, false, false, -1, "", "NONE"));
+        return operationAt(metadata.operations, metadata.operations.size() - 1);
     }
 
     private static void addTarget(MixinMetadata metadata, Object value) {
