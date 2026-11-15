@@ -5,7 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.junit.jupiter.api.Test;
 
 class MixinCompatibilityAnalyzerTest {
@@ -18,7 +23,7 @@ class MixinCompatibilityAnalyzerTest {
                 "@Accessor", "@Invoker", "@Shadow", "@Inject", "@WrapOperation",
                 "@ModifyExpressionValue", "@ModifyReceiver", "@ModifyReturnValue")));
 
-        var diagnostics = analyzer.analyze(config(), Set.of());
+        var diagnostics = analyzer.analyze(config(), Set.of(), Map.of("example.ExampleMixin", mixinBytecode()));
 
         assertEquals(List.of("example.ExampleMixin"), diagnostics.targets());
         assertTrue(diagnostics.supported().contains("example.ExampleMixin"));
@@ -56,6 +61,49 @@ class MixinCompatibilityAnalyzerTest {
         assertTrue(diagnostics.message().contains("already loaded"));
         assertTrue(diagnostics.message().contains("early"));
         assertTrue(diagnostics.message().contains("Accessor"));
+    }
+
+    @Test
+    void readsMixinTargetsAndEveryClaimedAnnotationFromClassBytecode() {
+        var diagnostics = analyzer.analyze(config(), Set.of("example.Target"),
+                Map.of("example.ExampleMixin", mixinBytecode()));
+
+        assertTrue(diagnostics.unsupported().stream().anyMatch(message -> message.contains("example.Target") && message.contains("already loaded")));
+        assertFalse(diagnostics.unsupported().stream().anyMatch(message -> message.contains("requires @At")));
+    }
+
+    private static byte[] mixinBytecode() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/ExampleMixin", null, "java/lang/Object", null);
+        AnnotationVisitor mixin = writer.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", true);
+        AnnotationVisitor targets = mixin.visitArray("value");
+        targets.visit(null, Type.getType("Lexample/Target;"));
+        targets.visitEnd();
+        mixin.visitEnd();
+        for (String annotation : List.of("Inject", "Redirect", "ModifyArg", "ModifyArgs", "ModifyVariable", "ModifyConstant",
+                "Accessor", "Invoker", "Shadow", "WrapOperation", "ModifyExpressionValue", "ModifyReceiver",
+                "ModifyReturnValue", "WrapWithCondition")) {
+            var method = writer.visitMethod(Opcodes.ACC_PUBLIC, annotation.toLowerCase(), "()V", null, null);
+            String owner = switch (annotation) {
+                case "WrapOperation" -> "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
+                case "ModifyExpressionValue", "ModifyReceiver", "ModifyReturnValue", "WrapWithCondition" -> "Lcom/llamalad7/mixinextras/injector/" + annotation + ";";
+                default -> "Lorg/spongepowered/asm/mixin/injection/" + annotation + ";";
+            };
+            if (annotation.equals("Accessor") || annotation.equals("Invoker") || annotation.equals("Shadow")) {
+                owner = "Lorg/spongepowered/asm/mixin/gen/" + annotation + ";";
+                if (annotation.equals("Shadow")) owner = "Lorg/spongepowered/asm/mixin/Shadow;";
+            }
+            AnnotationVisitor operation = method.visitAnnotation(owner, true);
+            if (!(annotation.equals("Accessor") || annotation.equals("Invoker") || annotation.equals("Shadow"))) {
+                AnnotationVisitor at = operation.visitAnnotation("at", "Lorg/spongepowered/asm/mixin/injection/At;");
+                at.visit("value", switch (annotation) { case "Inject" -> "HEAD"; case "Redirect" -> "TAIL"; case "ModifyArg" -> "INVOKE"; case "ModifyArgs" -> "FIELD"; default -> "RETURN"; });
+                at.visitEnd();
+            }
+            operation.visitEnd();
+            method.visitEnd();
+        }
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     private static MixinConfigReader.Config config() {

@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.LinkedHashMap;
+import java.io.InputStream;
 
 /** Validates Mixin configuration and delegates registration to the game-owned Mixin runtime. */
 public final class MixinCompatibilityRuntime {
@@ -33,7 +35,7 @@ public final class MixinCompatibilityRuntime {
         }
         try (var input = Files.newInputStream(normalized)) {
             MixinConfigReader.Config parsed = new MixinConfigReader().read(input, normalized.getFileName().toString());
-            diagnostics = analyzer.analyze(parsed, Set.of());
+            diagnostics = analyzer.analyze(parsed, Set.of(), readMixinBytecode(parsed, normalized));
             return diagnostics;
         } catch (IOException error) {
             throw new IllegalArgumentException("Malformed Mixin config " + normalized + "; fix the JSON before registering it with Mixin", error);
@@ -46,6 +48,27 @@ public final class MixinCompatibilityRuntime {
 
     public MixinDiagnostics diagnostics() {
         return diagnostics;
+    }
+
+    private static java.util.Map<String, byte[]> readMixinBytecode(MixinConfigReader.Config config, Path configPath) throws IOException {
+        var bytecode = new LinkedHashMap<String, byte[]>();
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        for (String mixin : java.util.stream.Stream.of(config.mixins(), config.client(), config.server()).flatMap(List::stream).toList()) {
+            String name = config.packageName().isBlank() || mixin.contains(".") ? mixin : config.packageName() + "." + mixin;
+            String resource = name.replace('.', '/') + ".class";
+            InputStream input = loader == null ? null : loader.getResourceAsStream(resource);
+            if (input == null) input = MixinCompatibilityRuntime.class.getClassLoader().getResourceAsStream(resource);
+            if (input == null) {
+                Path sibling = configPath.getParent().resolve(resource);
+                if (Files.isRegularFile(sibling)) input = Files.newInputStream(sibling);
+            }
+            if (input != null) {
+                try (InputStream classInput = input) {
+                    bytecode.put(name, classInput.readAllBytes());
+                }
+            }
+        }
+        return bytecode;
     }
 
     public void install(Instrumentation instrumentation, ClassLoader gameLoader, Path modJar) {
