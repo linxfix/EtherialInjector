@@ -54,12 +54,16 @@ public final class AgentEntryV10 {
                     RuntimeCore.modules().enable(loaded.metadata().id());
                     result = "Module enabled: " + loaded.metadata().name();
                 } else if (command.equals("LOAD_MIXIN_CONFIG")) result = RuntimeMixinLoaderV10.load(instrumentation, Path.of(payload));
-                else if (command.equals("LOAD_FABRIC_MOD_V11") || command.equals("LOAD_FABRIC_MOD")) result = RuntimeMixinLoaderV11.loadFabricMod(instrumentation, Path.of(payload));
+                else if (isFabricModCommand(command)) result = RuntimeMixinLoaderV11.loadFabricMod(instrumentation, Path.of(payload));
                 else result = "Agent active; no runtime action requested";
                 ok = true;
             } catch (Throwable error) { ok = false; result = error.getClass().getSimpleName() + ": " + error.getMessage(); }
             out.writeBoolean(ok); out.writeUTF(result); out.flush();
         } catch (Throwable error) { System.err.println("[ETHERIAL] attach handshake failed: " + error); }
+    }
+
+    static boolean isFabricModCommand(String command) {
+        return command.equals("LOAD_FABRIC_MOD_V11") || command.equals("LOAD_FABRIC_MOD");
     }
 }
 

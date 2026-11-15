@@ -1,6 +1,7 @@
 package etherial.injector.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
@@ -38,6 +39,42 @@ class FabricRuntimeMetadataTest {
         Path jar = modJar("{\"mixins\":[{\"config\":42}]}", Map.of());
 
         assertThrows(IllegalArgumentException.class, () -> FabricRuntimeMetadata.read(jar));
+    }
+
+    @Test
+    void rejectsEmptyFabricMetadataWithAnActionableError() throws Exception {
+        var error = assertThrows(IllegalArgumentException.class, () -> FabricRuntimeMetadata.read(modJar("", Map.of())));
+        assertTrue(error.getMessage().contains("Malformed Fabric metadata"));
+        assertTrue(error.getMessage().contains("fabric.mod.json"));
+    }
+
+    @Test
+    void rejectsEmptyMixinConfigWithAnActionableError() throws Exception {
+        Path jar = modJar("{\"mixins\":\"example.mixins.json\"}", Map.of("example.mixins.json", ""));
+        var error = assertThrows(IllegalArgumentException.class, () -> FabricRuntimeMetadata.read(jar));
+        assertTrue(error.getMessage().contains("Malformed Fabric metadata"));
+        assertTrue(error.getMessage().contains("example.mixins.json"));
+    }
+
+    @Test
+    void rejectsUnsupportedLanguageAdapterWithTheAdapterName() throws Exception {
+        Path jar = modJar("""
+                {"entrypoints":{"main":[{"value":"isolated.Entrypoint","adapter":"custom"}]},
+                 "languageAdapters":{"custom":"isolated.CustomAdapter"}}
+                """, Map.of());
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> new EntrypointRuntime(FabricRuntimeMetadata.read(jar)).loadEntrypoints(getClass().getClassLoader()));
+        assertTrue(error.getMessage().contains("custom"));
+        assertTrue(error.getMessage().contains("language adapter"));
+    }
+
+    @Test
+    void rejectsMemberEntrypointWithActionableError() throws Exception {
+        Path jar = modJar("{\"entrypoints\":{\"main\":[\"isolated.Entrypoint::initialize\"]}}", Map.of());
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> new EntrypointRuntime(FabricRuntimeMetadata.read(jar)).loadEntrypoints(getClass().getClassLoader()));
+        assertTrue(error.getMessage().contains("::"));
+        assertTrue(error.getMessage().contains("language adapter"));
     }
 
     @Test
