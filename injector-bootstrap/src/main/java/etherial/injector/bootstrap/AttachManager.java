@@ -28,6 +28,18 @@ public final class AttachManager {
     }
 
     public AttachResult attach(String pid, Path agentJar, Path moduleJar, Duration timeout) {
+        return attach(pid, agentJar, moduleJar, commandFor(moduleJar), timeout);
+    }
+
+    /** Select an explicit legacy command when compatibility routing is required. */
+    public AttachResult attach(String pid, Path agentJar, Path moduleJar, String command, Duration timeout) {
+        if (!java.util.Set.of("HUD_TEST", "LOAD_MODULE", "LOAD_MIXIN_CONFIG", "LOAD_FULL_RUNTIME",
+                "LOAD_FABRIC_MOD", "LOAD_FABRIC_MOD_V11", "NONE").contains(command == null ? "" : command)) {
+            return failure("Unknown agent command: " + command);
+        }
+        if (moduleJar == null && !command.equals("HUD_TEST") && !command.equals("NONE")) {
+            return failure("Command requires a payload: " + command);
+        }
         if (pid == null || !pid.matches("[0-9]+")) return failure("Select a running Java process");
         if (agentJar == null || !Files.isRegularFile(agentJar)) return failure("Agent JAR not found: " + agentJar);
         if (moduleJar != null && !Files.isRegularFile(moduleJar)) return failure("Module JAR not found: " + moduleJar);
@@ -39,7 +51,7 @@ public final class AttachManager {
             return thread;
         });
         try {
-            Future<AttachResult> result = worker.submit(() -> doAttach(pid, agentJar, moduleJar, timeout));
+            Future<AttachResult> result = worker.submit(() -> doAttach(pid, agentJar, moduleJar, command, timeout));
             return result.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             return failure("Attach timed out after " + timeout.toSeconds() + " seconds");
@@ -50,7 +62,7 @@ public final class AttachManager {
         }
     }
 
-    private AttachResult doAttach(String pid, Path agentJar, Path moduleJar, Duration timeout) {
+    private AttachResult doAttach(String pid, Path agentJar, Path moduleJar, String command, Duration timeout) {
         try (ServerSocket server = new ServerSocket()) {
             server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 1);
             server.setSoTimeout((int) Math.min(Integer.MAX_VALUE, timeout.toMillis()));
@@ -75,20 +87,20 @@ public final class AttachManager {
                 String javaVersion = input.readUTF();
                 boolean retransform = input.readBoolean();
                 int loadedClasses = input.readInt();
-                Map<String, String> properties = Map.of(
+                Map<String, String> properties = new java.util.LinkedHashMap<>(Map.of(
                     "java.version", javaVersion,
                     "retransform", Boolean.toString(retransform),
-                    "loaded.classes", Integer.toString(loadedClasses));
+                    "loaded.classes", Integer.toString(loadedClasses),
+                    "agent.state", state));
 
                 if (!nonce.equals(receivedNonce) || !token.equals(receivedToken) || !"ACTIVE".equals(state)) {
                     return new AttachResult(false, "Agent handshake or state mismatch", properties);
                 }
 
                 output.writeUTF("ACK");
-                String selected = moduleJar == null ? "" : moduleJar.toString().toLowerCase(java.util.Locale.ROOT);
-                String command = moduleJar == null ? "HUD_TEST" : selected.endsWith(".json") ? "LOAD_MIXIN_CONFIG" : selected.endsWith(".jar") ? "LOAD_FABRIC_MOD_V11" : "LOAD_MODULE";
+                properties.put("command", command);
                 output.writeUTF(command);
-                if (moduleJar != null) output.writeUTF(moduleJar.toAbsolutePath().toString());
+                if (!command.equals("NONE")) output.writeUTF(moduleJar == null ? "" : moduleJar.toAbsolutePath().toString());
                 output.flush();
 
                 boolean commandOk = input.readBoolean();
@@ -100,6 +112,14 @@ public final class AttachManager {
         } catch (Exception e) {
             return failure("Attach failed: " + root(e));
         }
+    }
+
+    /** Default selection routing; legacy wire commands remain accepted by the agent. */
+    public static String commandFor(Path moduleJar) {
+        if (moduleJar == null) return "HUD_TEST";
+        String selected = moduleJar.toString().toLowerCase(java.util.Locale.ROOT);
+        return selected.endsWith(".json") ? "LOAD_MIXIN_CONFIG"
+                : selected.endsWith(".jar") ? "LOAD_FULL_RUNTIME" : "LOAD_MODULE";
     }
 
     private static AttachResult failure(String message) { return new AttachResult(false, message, Map.of()); }

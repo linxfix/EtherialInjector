@@ -48,18 +48,25 @@ public final class AgentEntryV10 {
             String result;
             boolean ok;
             try {
-                if (command.equals("HUD_TEST")) result = RuntimeHudTransformer.install(instrumentation);
-                else if (command.equals("LOAD_MODULE")) {
-                    var loaded = RuntimeCore.modules().load(Path.of(payload));
-                    RuntimeCore.modules().enable(loaded.metadata().id());
-                    result = "Module enabled: " + loaded.metadata().name();
-                } else if (command.equals("LOAD_MIXIN_CONFIG")) result = RuntimeMixinLoaderV10.load(instrumentation, Path.of(payload));
-                else if (isFabricModCommand(command)) result = RuntimeMixinLoaderV11.loadFabricMod(instrumentation, Path.of(payload));
-                else result = "Agent active; no runtime action requested";
+                result = executeCommand(command, payload, instrumentation);
                 ok = true;
             } catch (Throwable error) { ok = false; result = error.getClass().getSimpleName() + ": " + error.getMessage(); }
             out.writeBoolean(ok); out.writeUTF(result); out.flush();
         } catch (Throwable error) { System.err.println("[ETHERIAL] attach handshake failed: " + error); }
+    }
+
+    static String executeCommand(String command, String payload, Instrumentation instrumentation) throws Exception {
+        if (command.equals("HUD_TEST")) return RuntimeHudTransformer.install(instrumentation);
+        if (command.equals("LOAD_MODULE")) {
+            var loaded = RuntimeCore.modules().load(Path.of(payload));
+            RuntimeCore.modules().enable(loaded.metadata().id());
+            return "Module enabled: " + loaded.metadata().name();
+        }
+        if (command.equals("LOAD_MIXIN_CONFIG")) return RuntimeMixinLoaderV10.load(instrumentation, Path.of(payload));
+        if (command.equals("LOAD_FULL_RUNTIME")) return FullRuntimeCommand.load(instrumentation, Path.of(payload));
+        if (isFabricModCommand(command)) return RuntimeMixinLoaderV11.loadFabricMod(instrumentation, Path.of(payload));
+        if (command.equals("NONE")) return "Agent active; no runtime action requested";
+        throw new IllegalArgumentException("Unknown agent command: " + command);
     }
 
     static boolean isFabricModCommand(String command) {

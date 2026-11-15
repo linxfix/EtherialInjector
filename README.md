@@ -2,22 +2,92 @@
 
 Runtime injector for Fabric Minecraft 1.21.11 on Java 21.
 
-## Run
+## Run and commands
 
 Start Fabric Minecraft, then run `ETHERIAL-AutoInject.bat`.
+The current AttachManager routes a selected `.jar` to `LOAD_FULL_RUNTIME`,
+`.json` to `LOAD_MIXIN_CONFIG`, other files to `LOAD_MODULE`, and no file to
+`HUD_TEST`. Selection is case insensitive. Use a complete Fabric mod JAR for
+full-runtime registration. Prebuilt launchers must be rebuilt to use this routing.
 
-## Supported
+Both agent entry classes accept `LOAD_FULL_RUNTIME`, `LOAD_FABRIC_MOD_V11`,
+`LOAD_FABRIC_MOD`, `LOAD_MIXIN_CONFIG`, `LOAD_MODULE`, `HUD_TEST`, and `NONE`.
+Unknown commands fail explicitly. Existing legacy command implementations are
+preserved, including the original AgentEntry JSON/Fabric routing and V10's
+standalone JSON rejection. Agent-Class remains AgentEntryV10; Premain-Class
+remains AgentEntry. Premain does not automatically install a full-runtime mod.
 
-- static `@Inject`
-- `@At("HEAD")` and `@At("TAIL")`
-- target arguments plus `CallbackInfo`
-- already loaded target classes
+For explicit compatibility routing use
+`AttachManager.attach(pid, agentJar, payload, "LOAD_FABRIC_MOD_V11", timeout)`.
+There is no automatic downgrade after a full-runtime failure: registering configs
+or constructing entrypoints may already have process-wide side effects. In this
+checkout RuntimeMixinLoaderV11 itself uses game-owned Mixin; the old direct-ASM
+transformer remains present but is not wired as an automatic fallback. Arbitrary
+advanced configs must never silently run through that limited transformer.
 
-Everything else is rejected. JVM retransformation cannot add fields, methods, interfaces, or change class hierarchy.
+Attach results retain `agent.state`, `java.version`, `retransform`,
+`loaded.classes`, and the dispatched `command`, including command failures after
+an authenticated handshake. `confirmed` means the command returned successfully;
+it does not prove that an injection executed. Full-runtime messages identify
+ATTACH/GAME_MIXIN and distinguish registration from actual transformation.
 
-## Build
+## Supported operations and current boundaries
+
+The game-owned Sponge Mixin/MixinExtras path supplies the semantics for @Inject,
+@Redirect, @ModifyArg(s), @ModifyVariable, @ModifyConstant, @Accessor, @Invoker,
+@Shadow, instance handlers, cancellable callbacks, INVOKE/FIELD/RETURN selectors,
+ordinal, slice, shift and locals. These are delegated engine capabilities, not a
+claim of verified live compatibility with every Minecraft/Fabric version.
+The game loader must already provide a working Mixin service and MixinExtras.
+The agent JAR intentionally does not package a second Mixin runtime.
+
+`LOAD_FULL_RUNTIME` uses Fabric metadata discovery, registers configs through the
+game loader, and constructs supported common/client entrypoint objects. Plugins
+and refmaps are resolved in the game/mod class space. Default Java constructor
+entrypoints are supported; custom language adapters and `::` member syntax are
+rejected. Construction does not invoke Fabric initialization callbacks. Config
+registration alone does not retransform already loaded targets.
+
+FabricRuntimeServices exposes deferred block/item/entity registration and
+resource-pack add/remove operations through an explicitly supplied lifecycle
+backend. This command does not install a Minecraft registry/resource-pack backend
+or infer registry readiness. EarlyStructuralTransformer supports changes before
+class definition when explicitly installed with a transformation callback; late
+attach does not provide an early installation window.
+
+## JVM limits and rollback
+
+Standard JVM retransformation cannot add/remove fields or methods or change
+superclasses/interfaces of loaded classes. Accessor/invoker generation and other
+structural changes must be arranged before definition; restart with the mod
+installed when required. A registered config is not evidence of a successful
+post-load structural change. Retransformation also depends on JVM capabilities
+and class modifiability.
+
+TransformationJournal and InstrumentationManager expose guarded rollback APIs:
+rollback checks hashes and refuses external changes, can report partial failures,
+and does not promise reversible structural edits. The agent manifest enables
+retransformation and disables redefinition. Full-runtime registration is not an
+atomic transaction, does not automatically journal every game-owned Mixin change,
+and has no rollback wire command. Task 6 implementation is unchanged.
+
+## Build and verification
+
+Use a JDK 21 and a local Gradle installation (this checkout has no Gradle wrapper):
 
 ```powershell
+gradle test
+gradle build
 gradle :injector-agent:jar :injector-bootstrap:jar
+gradle :integration-tests:test --tests '*FullRuntimeSmokeTest'
 gradle -p etherial-live-mixin remapJar
 ```
+
+FullRuntimeSmokeTest covers selection routing, both entry command dispatchers,
+legacy aliases, unknown commands, and a real Attach API handshake with a disposable
+plain JVM, including command failure diagnostics. Integration test execution builds
+the agent JAR first. The test JVM must allow dynamic agent loading and the Attach
+API must be available. This smoke test does not launch Minecraft; it cannot verify
+actual injections, lifecycle callbacks, registry objects, resource-pack reloads,
+or rollback in a Fabric client. Provision a matching Fabric runtime and mappings
+before claiming those integration scenarios pass.
