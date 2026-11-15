@@ -15,7 +15,10 @@ final class FullRuntimeCommand {
                     + RuntimeMixinLoaderV11.loadFabricMod(instrumentation, modJar)
                     + ". Config registration only; loaded targets were not retransformed. "
                     + "Entrypoints initialized through the explicit game-owned Fabric adapter. "
-                    + "Structural changes require installation before class definition.";
+                    + "Structural changes require installation before class definition. "
+                    + "Journal: JOURNAL_SNAPSHOT exposes owned transformations and partial game-owned definition observations; "
+                    + "registration alone creates no applied entry. Rollback requires confirmed installed bytes and an authoritative provider; "
+                    + "Mixin configs, URLs and entrypoint side effects require restart.";
         } catch (Exception | LinkageError error) {
             throw new IllegalStateException("[command=LOAD_FULL_RUNTIME, phase=ATTACH, backend=GAME_MIXIN] "
                     + error.getClass().getSimpleName() + ": " + error.getMessage()

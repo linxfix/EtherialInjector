@@ -13,13 +13,13 @@ final class RuntimeHudTransformer implements ClassFileTransformer {
     static String install(Instrumentation inst) throws Exception {
         if (!inst.isRetransformClassesSupported()) throw new IllegalStateException("This JVM does not support class retransformation");
         RuntimeHudTransformer transformer = new RuntimeHudTransformer();
-        inst.addTransformer(transformer, true);
+        TransformationRuntime.addTransformer(inst, transformer, true);
         Class<?> hud = java.util.Arrays.stream(inst.getAllLoadedClasses()).filter(c -> c.getName().equals("net.minecraft.class_329") || c.getName().equals("net.minecraft.client.gui.hud.InGameHud")).findFirst().orElse(null);
-        if (hud == null) { inst.removeTransformer(transformer); throw new IllegalStateException("InGameHud is not loaded; open a world or the game HUD first"); }
-        if (!inst.isModifiableClass(hud)) { inst.removeTransformer(transformer); throw new IllegalStateException("InGameHud cannot be retransformed by this JVM"); }
-        try { inst.retransformClasses(hud); }
-        catch (Throwable e) { inst.removeTransformer(transformer); throw e; }
-        if (!transformed) { inst.removeTransformer(transformer); throw new IllegalStateException("Could not find the HUD render method; unsupported Minecraft mappings/version"); }
+        if (hud == null) { TransformationRuntime.removeTransformer(inst, transformer); throw new IllegalStateException("InGameHud is not loaded; open a world or the game HUD first"); }
+        if (!inst.isModifiableClass(hud)) { TransformationRuntime.removeTransformer(inst, transformer); throw new IllegalStateException("InGameHud cannot be retransformed by this JVM"); }
+        try { TransformationRuntime.retransformClasses(inst, hud); }
+        catch (Throwable e) { TransformationRuntime.removeTransformer(inst, transformer); throw e; }
+        if (!transformed) { TransformationRuntime.removeTransformer(inst, transformer); throw new IllegalStateException("Could not find the HUD render method; unsupported Minecraft mappings/version"); }
         INSTALLED.set(true);
         return "Runtime HUD hook applied to " + hud.getName();
     }

@@ -22,8 +22,8 @@ import java.util.Objects;
  */
 public final class TransformationJournal {
     public enum Phase { BEFORE_CLASS_DEFINITION, ATTACH, RETRANSFORM, REDEFINE }
-    public enum State { APPLIED, ROLLED_BACK }
-    public enum Status { ROLLED_BACK, ALREADY_ROLLED_BACK, EXTERNAL_CHANGE, NON_REVERSIBLE, NOT_FOUND, FAILED }
+    public enum State { SUBMITTED, APPLIED, ROLLED_BACK }
+    public enum Status { ROLLED_BACK, ALREADY_ROLLED_BACK, EXTERNAL_CHANGE, NON_REVERSIBLE, UNCONFIRMED, NOT_FOUND, FAILED }
 
     public record Target(String className, ClassLoader loader) {
         public Target {
@@ -63,8 +63,8 @@ public final class TransformationJournal {
     private static final class Entry {
         final Snapshot metadata;
         final byte[] original;
-        State state = State.APPLIED;
-        Entry(Snapshot metadata, byte[] original) { this.metadata = metadata; this.original = original; }
+        State state;
+        Entry(Snapshot metadata, byte[] original) { this.metadata = metadata; this.original = original; this.state = metadata.state(); }
         Snapshot snapshot() {
             return new Snapshot(metadata.id(), metadata.target(), metadata.originalHash(), metadata.transformedHash(),
                     metadata.mixins(), metadata.phase(), metadata.recordedAt(), metadata.reversible(), metadata.limitation(), state);
@@ -97,6 +97,28 @@ public final class TransformationJournal {
         return record(target.getName(), target.getClassLoader(), original, transformed, mixins, phase);
     }
 
+    /** Callback output is not proof of successful definition or of final installed bytes. */
+    public synchronized Snapshot submitted(String name, ClassLoader loader, byte[] original, byte[] output,
+                                           List<String> owners, Phase phase, String limitation) {
+        Snapshot checked = record(name, loader, original, output, owners, phase);
+        Snapshot submitted = new Snapshot(checked.id(), checked.target(), checked.originalHash(), checked.transformedHash(),
+                checked.mixins(), phase, checked.recordedAt(), checked.reversible(),
+                limitation + (checked.limitation().isEmpty() ? "" : "; " + checked.limitation()), State.SUBMITTED);
+        entries.put(checked.id(), new Entry(submitted, original.clone()));
+        return submitted;
+    }
+
+    /** Game-owned loader transformations reach Instrumentation after their original bytes are gone. */
+    public synchronized Snapshot observed(String name, ClassLoader loader, byte[] output, List<String> configs) {
+        Target target = new Target(name, loader);
+        if (!target.className().equals(read(output).name.replace('/', '.'))) throw new IllegalArgumentException("Observed class name mismatch");
+        Snapshot snapshot = new Snapshot(nextId++, target, "", hash(output), configs, Phase.BEFORE_CLASS_DEFINITION,
+                Instant.now(), false, "Partial game-owned Mixin observation: original bytes and successful definition are unavailable; "
+                + "restart with the mod installed to undo structural/config/entrypoint effects", State.SUBMITTED);
+        entries.put(snapshot.id(), new Entry(snapshot, null));
+        return snapshot;
+    }
+
     public synchronized List<Snapshot> snapshot() {
         return entries.values().stream().map(Entry::snapshot).toList();
     }
@@ -126,6 +148,8 @@ public final class TransformationJournal {
         if (entry == null) return new RollbackResult(id, null, Status.NOT_FOUND, "No journal entry " + id);
         Snapshot metadata = entry.metadata;
         if (entry.state == State.ROLLED_BACK) return result(metadata, Status.ALREADY_ROLLED_BACK, "Already rolled back; no JVM operation performed");
+        if (entry.state == State.SUBMITTED) return result(metadata, Status.UNCONFIRMED,
+                "Rollback refused: submitted/observed bytes are not confirmed installed bytes. " + metadata.limitation());
         if (!metadata.reversible()) return result(metadata, Status.NON_REVERSIBLE, metadata.limitation());
         try {
             byte[] current = Objects.requireNonNull(backend.currentBytes(metadata.target()), "Current bytes unavailable; rollback refused");

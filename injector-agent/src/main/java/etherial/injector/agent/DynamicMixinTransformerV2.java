@@ -40,7 +40,7 @@ final class DynamicMixinTransformerV2 implements ClassFileTransformer {
 
     static String reapply(Instrumentation instrumentation, ClassLoader loader, Set<String> targets) throws Exception {
         DynamicMixinTransformerV2 transformer = new DynamicMixinTransformerV2(loader, targets);
-        instrumentation.addTransformer(transformer, true);
+        TransformationRuntime.addTransformer(instrumentation, transformer, true);
         List<Class<?>> loadedTargets = new ArrayList<>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) if (type.getClassLoader() == loader && targets.contains(type.getName())) loadedTargets.add(type);
         List<String> failures = new ArrayList<>();
@@ -50,11 +50,11 @@ final class DynamicMixinTransformerV2 implements ClassFileTransformer {
                     failures.add(target.getName() + " (JVM marks class unmodifiable)");
                     continue;
                 }
-                try { instrumentation.retransformClasses(target); }
+                try { TransformationRuntime.retransformClasses(instrumentation, target); }
                 catch (UnmodifiableClassException | RuntimeException error) { failures.add(target.getName() + " (" + root(error) + ")"); }
             }
         } finally {
-            instrumentation.removeTransformer(transformer);
+            TransformationRuntime.removeTransformer(instrumentation, transformer);
         }
         if (!failures.isEmpty()) throw new IllegalStateException("Some Mixins could not be applied to loaded classes: " + String.join("; ", failures));
         int future = (int) targets.stream().filter(target -> loadedTargets.stream().noneMatch(type -> type.getName().equals(target))).count();

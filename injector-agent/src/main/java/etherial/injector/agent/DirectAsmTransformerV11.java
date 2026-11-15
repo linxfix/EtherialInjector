@@ -15,13 +15,13 @@ final class DirectAsmTransformerV11 implements ClassFileTransformer {
     }
     static String install(Instrumentation instrumentation, ClassLoader loader, List<RuntimeInjection.Target> targets) throws Exception {
         DirectAsmTransformerV11 transformer = new DirectAsmTransformerV11(loader, targets);
-        instrumentation.addTransformer(transformer, true);
+        TransformationRuntime.addTransformer(instrumentation, transformer, true);
         try {
             for (Class<?> type : instrumentation.getAllLoadedClasses()) {
                 if (type.getClassLoader() != loader || !transformer.byTarget.containsKey(type.getName()) || !instrumentation.isModifiableClass(type)) continue;
-                instrumentation.retransformClasses(type);
+                TransformationRuntime.retransformClasses(instrumentation, type);
             }
-        } finally { instrumentation.removeTransformer(transformer); }
+        } finally { TransformationRuntime.removeTransformer(instrumentation, transformer); }
         if (transformer.applied == 0) throw new IllegalStateException("No loaded V11 target method matched the requested injections");
         return "V11 direct ASM applied to " + transformer.applied + " target class(es)";
     }

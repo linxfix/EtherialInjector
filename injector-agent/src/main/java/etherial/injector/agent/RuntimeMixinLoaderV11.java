@@ -52,6 +52,7 @@ final class RuntimeMixinLoaderV11 {
                     attempted = config;
                     runtime.registerConfig(config);
                     registered.add(config);
+                    TransformationRuntime.get(instrumentation).observeDefinitions(gameLoader, Set.copyOf(diagnostics.targets()), java.util.List.of(config));
                 }
                 attempted = "entrypoint initialization";
                 fabric.execute(() -> entrypoints.initializeEntrypoints(gameLoader, fabric.environment(), constructed::add, initialized::add));

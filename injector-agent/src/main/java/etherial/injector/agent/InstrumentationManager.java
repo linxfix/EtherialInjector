@@ -139,7 +139,7 @@ public final class InstrumentationManager {
         }
 
         EarlyStructuralTransformer transformer = new EarlyStructuralTransformer(loaders, normalizedTargets, transformation);
-        instrumentation.addTransformer(transformer, false);
+        TransformationRuntime.addTransformer(instrumentation, transformer, false);
         phaseDiagnostics = "Early structural transformer installed for " + normalizedTargets.size()
                 + " target(s) in phase BEFORE_CLASS_DEFINITION; retransformation disabled";
         return transformer;

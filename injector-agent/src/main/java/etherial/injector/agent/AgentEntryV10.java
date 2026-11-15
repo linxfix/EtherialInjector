@@ -62,6 +62,9 @@ public final class AgentEntryV10 {
     }
 
     static String executeCommand(String command, String payload, Instrumentation instrumentation) throws Exception {
+        if (java.util.Set.of("JOURNAL_SNAPSHOT", "JOURNAL_ROLLBACK", "JOURNAL_ROLLBACK_ALL").contains(command)) {
+            return JournalCommand.execute(command, payload, instrumentation);
+        }
         if (command.equals("INSTALL_STRUCTURAL")) return EarlyAgentRuntime.installPlan(instrumentation, Path.of(payload));
         if (command.equals("STRUCTURAL_DIAGNOSTICS")) return EarlyAgentRuntime.diagnostics();
         if (java.util.Set.of("ADD_RESOURCE_PACK", "REMOVE_RESOURCE_PACK", "CLOSE_FABRIC_RUNTIME", "FABRIC_DIAGNOSTICS").contains(command)) {
