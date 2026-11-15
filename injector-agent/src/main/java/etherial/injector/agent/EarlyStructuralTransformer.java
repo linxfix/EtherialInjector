@@ -39,9 +39,13 @@ public final class EarlyStructuralTransformer implements ClassFileTransformer {
     }
 
     /** Executes a pre-definition transformation for callers that own class definition. */
-    public byte[] premainTransform(String className, byte[] bytes) {
+    public byte[] premainTransform(String className, ClassLoader loader, boolean loaded, byte[] bytes) {
         String binaryName = binaryName(className);
-        if (!targets.contains(binaryName)) return bytes;
+        if (!canTransform(binaryName, loader, loaded)) return bytes;
+        return transformBeforeDefinition(binaryName, bytes);
+    }
+
+    private byte[] transformBeforeDefinition(String binaryName, byte[] bytes) {
         try {
             byte[] transformed = transformation.transform(binaryName, Objects.requireNonNull(bytes, "bytes"));
             if (transformed == null) throw new IllegalStateException("Structural transformation returned null for " + binaryName);
@@ -63,14 +67,22 @@ public final class EarlyStructuralTransformer implements ClassFileTransformer {
                             ProtectionDomain protectionDomain, byte[] classfileBuffer) throws IllegalClassFormatException {
         String binaryName = binaryName(className);
         if (loader != gameLoader || !targets.contains(binaryName)) return null;
-        if (classBeingRedefined != null) throw structuralPhaseError(binaryName);
-        return premainTransform(binaryName, classfileBuffer);
+        if (classBeingRedefined != null) throw structuralPhaseFormatError(binaryName);
+        return transformBeforeDefinition(binaryName, classfileBuffer);
     }
 
     private static IllegalStateException structuralPhaseError(String binaryName) {
-        return new IllegalStateException("Structural change requested for already loaded class " + binaryName
+        return new IllegalStateException(structuralPhaseMessage(binaryName));
+    }
+
+    private static IllegalClassFormatException structuralPhaseFormatError(String binaryName) {
+        return new IllegalClassFormatException(structuralPhaseMessage(binaryName));
+    }
+
+    private static String structuralPhaseMessage(String binaryName) {
+        return "Structural change requested for already loaded class " + binaryName
                 + ". Adding fields/methods or changing superclass/interfaces must be installed before class definition; "
-                + "loaded-class retransformation is unsupported by the JVM.");
+                + "loaded-class retransformation is unsupported by the JVM.";
     }
 
     static String binaryName(String className) {

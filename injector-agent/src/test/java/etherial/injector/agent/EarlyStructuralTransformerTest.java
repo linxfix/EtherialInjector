@@ -9,6 +9,7 @@ import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.IllegalClassFormatException;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -23,7 +24,7 @@ class EarlyStructuralTransformerTest {
         EarlyStructuralTransformer transformer = new EarlyStructuralTransformer(
                 getClass().getClassLoader(), Set.of(TARGET), (name, bytes) -> addStructure(bytes));
 
-        byte[] result = transformer.premainTransform(TARGET, emptyClass());
+        byte[] result = transformer.premainTransform(TARGET, getClass().getClassLoader(), false, emptyClass());
         ClassNode node = read(result);
 
         assertEquals("java/lang/Number", node.superName);
@@ -41,8 +42,32 @@ class EarlyStructuralTransformerTest {
                 () -> transformer.canTransform(TARGET, getClass().getClassLoader(), true));
         assertTrue(loaded.getMessage().contains("already loaded"));
         assertTrue(loaded.getMessage().contains("before class definition"));
-        assertThrows(IllegalStateException.class,
+        assertThrows(IllegalClassFormatException.class,
                 () -> transformer.transform(getClass().getClassLoader(), TARGET.replace('.', '/'), String.class, null, emptyClass()));
+    }
+
+    @Test void premainTransformEnforcesTargetLoaderAndDefinitionPhase() {
+        ClassLoader gameLoader = getClass().getClassLoader();
+        EarlyStructuralTransformer transformer = new EarlyStructuralTransformer(
+                gameLoader, Set.of(TARGET), (name, bytes) -> bytes);
+
+        byte[] source = emptyClass();
+        assertSame(source, transformer.premainTransform(TARGET, new ClassLoader() {}, false, source));
+        IllegalStateException loaded = assertThrows(IllegalStateException.class,
+                () -> transformer.premainTransform(TARGET, gameLoader, true, emptyClass()));
+        assertTrue(loaded.getMessage().contains("already loaded"));
+        assertTrue(loaded.getMessage().contains("before class definition"));
+    }
+
+    @Test void transformerReportsRedefinitionRejectionThroughJvmContract() {
+        EarlyStructuralTransformer transformer = new EarlyStructuralTransformer(
+                getClass().getClassLoader(), Set.of(TARGET), (name, bytes) -> bytes);
+
+        IllegalClassFormatException error = assertThrows(IllegalClassFormatException.class,
+                () -> transformer.transform(getClass().getClassLoader(), TARGET.replace('.', '/'), String.class, null, emptyClass()));
+        assertTrue(error.getMessage().contains("already loaded"));
+        assertTrue(error.getMessage().contains("before class definition"));
+        assertTrue(error.getMessage().contains("retransformation is unsupported"));
     }
 
     @Test void managerInstallsNonRetransformingTransformerBeforeAnyTargetDefinition() {
