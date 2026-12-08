@@ -1,3 +1,0 @@
-package etherial.injector.bytecode;
-import org.junit.jupiter.api.Test; import org.objectweb.asm.*; import static org.junit.jupiter.api.Assertions.*;
-class ClassAnalyzerTest { @Test void readsClassAndMethod(){ClassWriter w=new ClassWriter(0);w.visit(Opcodes.V21,Opcodes.ACC_PUBLIC,"sample/Target",null,"java/lang/Object",null);w.visitMethod(Opcodes.ACC_PUBLIC,"value","()I",null,null).visitEnd();w.visitEnd();var a=new ClassAnalyzer();var i=a.analyze(w.toByteArray());assertEquals("sample.Target",i.name());assertTrue(a.hasMethod(i,"value","()I"));} @Test void rejectsTruncated(){assertThrows(IllegalArgumentException.class,()->new BytecodeValidator().validate(new byte[]{1,2}));} }

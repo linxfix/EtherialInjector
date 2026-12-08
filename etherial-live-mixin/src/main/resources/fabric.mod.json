@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "id": "etherial_live_mixin",
-  "version": "0.1.0",
-  "name": "ETHERIAL Live Mixin Probe",
-  "environment": "client",
-  "mixins": ["etherial-live-mixin-v4.mixins.json"],
-  "depends": {"fabricloader": ">=0.20.1", "minecraft": "1.21.11", "java": ">=21"}
-}
